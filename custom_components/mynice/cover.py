@@ -10,10 +10,12 @@ from homeassistant.components.cover import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .api import NiceApiError
 from .const import (
     DOMAIN,
     SIGNAL_AVAILABLE,
@@ -45,7 +47,7 @@ class NiceGarageCover(CoverEntity):
 
     _attr_has_entity_name = True
     _attr_name = None  # the device name is the door name
-    _attr_device_class = CoverDeviceClass.GARAGE
+    _attr_device_class = CoverDeviceClass.GATE
     _attr_supported_features = (
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE | CoverEntityFeature.STOP
     )
@@ -111,10 +113,16 @@ class NiceGarageCover(CoverEntity):
         return self._status == STATE_CLOSING
 
     async def async_open_cover(self, **kwargs) -> None:
-        await self._hub.async_door_action(self._door, "open")
+        await self._send("open")
 
     async def async_close_cover(self, **kwargs) -> None:
-        await self._hub.async_door_action(self._door, "close")
+        await self._send("close")
 
     async def async_stop_cover(self, **kwargs) -> None:
-        await self._hub.async_door_action(self._door, "stop")
+        await self._send("stop")
+
+    async def _send(self, action: str) -> None:
+        try:
+            await self._hub.async_door_action(self._door, action)
+        except NiceApiError as err:
+            raise HomeAssistantError(f"Gate {action} failed: {err}") from err

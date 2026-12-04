@@ -1,14 +1,15 @@
 {
   "domain": "mynice",
   "name": "MyNice",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "config_flow": true,
   "documentation": "https://github.com/stuckinvim-dev/mynice-ha-integration",
   "issue_tracker": "https://github.com/stuckinvim-dev/mynice-ha-integration/issues",
   "codeowners": ["@stuckinvim-dev"],
   "integration_type": "hub",
-  "iot_class": "cloud_push",
+  "iot_class": "local_push",
   "dependencies": [],
   "requirements": [],
-  "loggers": ["custom_components.mynice"]
+  "loggers": ["custom_components.mynice"],
+  "dhcp": [{"macaddress": "000B6C*"}]
 }

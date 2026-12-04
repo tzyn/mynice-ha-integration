@@ -1,4 +1,8 @@
-"""Regression tests for cloud authentication and device reconnection."""
+"""Regression tests for cloud authentication recovery.
+
+The device reconnection tests that used to live here are in test_hub.py;
+they were rewritten for the hub that tries the local module first.
+"""
 from __future__ import annotations
 
 import importlib.util
@@ -133,145 +137,6 @@ class CloudRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.cloud._request("GET", "resource")
 
         self.assertEqual(self.session.request.call_count, 2)
-
-
-class DeviceRecoveryTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.old_creds = {"user": "old-user", "password": "old-password", "controller": "old-id"}
-        self.new_creds = {"user": "new-user", "password": "new-password", "controller": "new-id"}
-        self.door = {
-            "mac": "gate-mac", "device_id": "1", "automation_id": 10,
-            "creds": self.old_creds,
-        }
-        self.cloud = MagicMock()
-        self.cloud.async_discover = AsyncMock(return_value=[
-            {**self.door, "creds": self.new_creds}
-        ])
-        self.hub = coordinator.NiceHub(MagicMock(), MagicMock(), self.cloud, [self.door])
-        self.client = MagicMock()
-        self.client.open = AsyncMock()
-        self.client.add_session = AsyncMock()
-        self.client.send_status = AsyncMock()
-        self.client.sessions = {"gate-mac": MagicMock()}
-        self.hub._client = self.client
-
-    async def test_reconnect_uses_rediscovered_device_credentials(self):
-        connected = await self.hub._connect_all()
-
-        self.cloud.async_discover.assert_awaited_once()
-        self.client.add_session.assert_awaited_once_with(
-            "gate-mac", "new-user", "new-password", "new-id"
-        )
-        self.client.send_status.assert_awaited_once_with("gate-mac")
-        self.assertEqual(connected, 1)
-        self.assertTrue(self.hub.available_for(10))
-
-    async def test_missing_credentials_do_not_reuse_stale_credentials(self):
-        self.cloud.async_discover.return_value = [{**self.door, "creds": None}]
-
-        with self.assertRaises(api.NiceApiError):
-            await self.hub._connect_all()
-
-        self.client.open.assert_not_awaited()
-        self.client.add_session.assert_not_awaited()
-
-    async def test_cloud_failure_does_not_open_socket_with_stale_credentials(self):
-        self.cloud.async_discover.side_effect = api.NiceApiError("cloud unavailable")
-
-        with self.assertRaises(api.NiceApiError):
-            await self.hub._connect_all()
-
-        self.client.open.assert_not_awaited()
-
-    async def test_silent_socket_is_closed_after_missing_status_replies(self):
-        clock = [0.0]
-
-        async def read_frame(**kwargs):
-            clock[0] = coordinator.KEEPALIVE_INTERVAL * 3
-            return None
-
-        async def close():
-            self.hub._stopping = True
-
-        self.client.read_frame = AsyncMock(side_effect=read_frame)
-        self.client.close = AsyncMock(side_effect=close)
-
-        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
-            await self.hub._run()
-
-        self.client.read_frame.assert_awaited_once()
-        self.client.close.assert_awaited_once()
-        self.assertFalse(self.hub.available_for(10))
-
-    async def test_reconnect_delay_increases_and_is_capped(self):
-        self.hub._connect_all = AsyncMock(side_effect=api.NiceApiError("offline"))
-        self.client.close = AsyncMock()
-        delays = []
-
-        async def retry_sleep(delay):
-            delays.append(delay)
-            if len(delays) == 8:
-                self.hub._stopping = True
-
-        with patch.object(coordinator.asyncio, "sleep", side_effect=retry_sleep):
-            await self.hub._run()
-
-        self.assertEqual(delays, [5, 10, 20, 40, 80, 160, 300, 300])
-        self.assertEqual(self.hub._connect_all.await_count, 8)
-
-    async def test_reconnect_delay_resets_only_after_status_reply(self):
-        self.hub._connect_all = AsyncMock(side_effect=[
-            api.NiceApiError("offline"), 1, 1, api.NiceApiError("offline")
-        ])
-        self.client.read_frame = AsyncMock(side_effect=[
-            api.NiceApiError("socket closed before status"),
-            '<Device id="1"><DoorStatus>closed</DoorStatus></Device>',
-            api.NiceApiError("socket closed after status"),
-        ])
-        self.client.route.return_value = "gate-mac"
-        self.client.close = AsyncMock()
-        delays = []
-
-        async def retry_sleep(delay):
-            delays.append(delay)
-            if len(delays) == 4:
-                self.hub._stopping = True
-
-        with (
-            patch.object(coordinator.asyncio, "sleep", side_effect=retry_sleep),
-            patch.object(coordinator, "monotonic", return_value=0),
-        ):
-            await self.hub._run()
-
-        self.assertEqual(delays, [5, 10, 5, 10])
-        self.assertEqual(self.hub.state_for(10), "closed")
-
-    async def test_reconnect_wait_can_be_cancelled(self):
-        self.hub._connect_all = AsyncMock(side_effect=api.NiceApiError("offline"))
-        self.client.close = AsyncMock()
-
-        with patch.object(
-            coordinator.asyncio, "sleep", side_effect=coordinator.asyncio.CancelledError
-        ):
-            with self.assertRaises(coordinator.asyncio.CancelledError):
-                await self.hub._run()
-
-        self.hub._connect_all.assert_awaited_once()
-        self.client.close.assert_awaited_once()
-
-    async def test_removed_credentials_mark_previously_connected_door_unavailable(self):
-        self.hub._available[10] = True
-        self.cloud.async_discover.return_value = []
-
-        async def close():
-            self.hub._stopping = True
-
-        self.client.close = AsyncMock(side_effect=close)
-
-        await self.hub._run()
-
-        self.assertFalse(self.hub.available_for(10))
-        self.client.open.assert_not_awaited()
 
 
 if __name__ == "__main__":

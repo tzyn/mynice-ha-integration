@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "MyNice",
+        "description": "Prihlás sa účtom MyNice (treba raz na stiahnutie prístupových údajov brány). Voliteľne zadaj IP adresu Wi-Fi modulu Nice na lokálne ovládanie, cloud je potom len záloha.",
+        "data": {
+          "username": "E-mail",
+          "password": "Heslo",
+          "host": "IP adresa modulu (voliteľné)"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Znovu prihlásiť MyNice",
+        "description": "Uložené údaje pre {username} už nefungujú. Zadaj heslo znova.",
+        "data": {
+          "password": "Heslo"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Nesprávny e-mail alebo heslo.",
+      "cannot_connect": "Cloud Nice nie je dostupný. Skús to znova.",
+      "cannot_connect_local": "Na tejto IP adrese sa nepodarilo dosiahnuť port 443.",
+      "local_rejected": "Modul na tejto IP adrese odmietol reláciu.",
+      "no_doors": "Na účte sa nenašla žiadna brána.",
+      "unknown": "Neočakávaná chyba."
+    },
+    "abort": {
+      "already_configured": "Tento účet je už nastavený.",
+      "reauth_successful": "Prihlásenie bolo úspešné."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Nastavenia MyNice",
+        "description": "Modul Nice povolí naraz len jednu reláciu, ktorú zdieľa Home Assistant a appka MyNice. Keď sa pripojí appka, Home Assistant sa odpojí a na čas nižšie ustúpi, aby appka mohla pracovať (brána je medzitým nedostupná). Každé ďalšie vyhodenie čas zdvojnásobí až po maximum.",
+        "data": {
+          "host": "IP adresa modulu (prázdne = len cloud)",
+          "yield_initial": "Čakanie po prevzatí relácie appkou (s)",
+          "yield_max": "Najdlhšie čakanie (s)",
+          "yield_reset": "Pripojený aspoň tento čas (s) = znova od prvého čakania"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect_local": "Na tejto IP adrese sa nepodarilo dosiahnuť port 443.",
+      "yield_range": "Najdlhšie čakanie nesmie byť kratšie ako prvé čakanie."
+    }
+  }
+}

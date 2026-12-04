@@ -24,6 +24,7 @@ modules = {
         "homeassistant.config_entries",
         "homeassistant.const",
         "homeassistant.core",
+        "homeassistant.exceptions",
         "homeassistant.helpers",
         "homeassistant.helpers.device_registry",
         "homeassistant.helpers.dispatcher",
@@ -40,6 +41,7 @@ modules["homeassistant.config_entries"].ConfigEntry = MagicMock()
 modules["homeassistant.const"].Platform = MagicMock()
 modules["homeassistant.core"].HomeAssistant = MagicMock()
 modules["homeassistant.core"].callback = lambda function: function
+modules["homeassistant.exceptions"].HomeAssistantError = type("HomeAssistantError", (Exception,), {})
 modules["homeassistant.helpers.device_registry"].DeviceInfo = dict
 modules["homeassistant.helpers.dispatcher"].async_dispatcher_connect = MagicMock()
 modules["homeassistant.helpers.entity_platform"].AddEntitiesCallback = MagicMock()
