@@ -55,7 +55,6 @@
       },
       "connected_since": {"name": "Pripojené od"},
       "session_duration_seconds": {"name": "Trvanie relácie"},
-      "last_status_received": {"name": "Posledný prijatý stav"},
       "last_disconnect_at": {"name": "Posledné odpojenie"},
       "last_disconnect_reason": {"name": "Dôvod posledného odpojenia"},
       "suspected_app_takeovers": {"name": "Predpokladané prevzatia aplikáciou"},

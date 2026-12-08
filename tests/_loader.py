@@ -30,6 +30,7 @@ _STUBS = (
     "homeassistant.helpers.dispatcher",
     "homeassistant.helpers.entity_platform",
     "homeassistant.helpers.entity",
+    "homeassistant.helpers.entity_registry",
 )
 
 dispatch = MagicMock(name="async_dispatcher_send")
@@ -65,6 +66,10 @@ def _install_stubs() -> None:
     mods["homeassistant.helpers.entity_platform"].AddEntitiesCallback = MagicMock()
     mods["homeassistant.helpers.entity"].EntityCategory = type(
         "EntityCategory", (), {"DIAGNOSTIC": "diagnostic"}
+    )
+    mods["homeassistant.helpers.entity_registry"].async_get = MagicMock()
+    mods["homeassistant.helpers.entity_registry"].async_entries_for_config_entry = MagicMock(
+        return_value=[]
     )
     for name, mod in mods.items():
         sys.modules.setdefault(name, mod)

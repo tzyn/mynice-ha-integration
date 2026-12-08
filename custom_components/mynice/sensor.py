@@ -7,6 +7,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
@@ -20,7 +21,6 @@ DIAGNOSTIC_KEYS = (
     "local_control",
     "connected_since",
     "session_duration_seconds",
-    "last_status_received",
     "last_disconnect_at",
     "last_disconnect_reason",
     "suspected_app_takeovers",
@@ -39,7 +39,6 @@ DIAGNOSTIC_KEYS = (
 )
 TIMESTAMP_KEYS = frozenset({
     "connected_since",
-    "last_status_received",
     "last_disconnect_at",
     "next_reconnect",
     "last_local_attempt",
@@ -63,6 +62,15 @@ async def async_setup_entry(
 ) -> None:
     """Set up connection and diagnostic sensors for each accessory."""
     hub: NiceHub = hass.data[DOMAIN][entry.entry_id]
+    registry = er.async_get(hass)
+    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
+        if (
+            registered.domain == "sensor"
+            and registered.platform == DOMAIN
+            and registered.unique_id.startswith(f"{DOMAIN}_")
+            and registered.unique_id.endswith("_last_status_received")
+        ):
+            registry.async_remove(registered.entity_id)
     doors = {door["mac"]: door for door in hub.doors if door.get("mac") and door.get("creds")}
     async_add_entities(
         entity

@@ -27,7 +27,10 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         added = []
         await sensor.async_setup_entry(hass, entry, lambda entities: added.extend(entities))
         real_hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [])
-        self.assertEqual(set(sensor.DIAGNOSTIC_KEYS), set(real_hub.diagnostics_for("A")))
+        self.assertEqual(
+            set(sensor.DIAGNOSTIC_KEYS),
+            set(real_hub.diagnostics_for("A")) - {"last_status_received"},
+        )
         for mac in ("A", "B"):
             entities = [entity for entity in added if entity._mac == mac]
             self.assertEqual(len(entities), 1 + len(sensor.DIAGNOSTIC_KEYS))
@@ -40,6 +43,28 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
                 for entity in entities
             ))
         self.assertFalse(any(entity._mac == "C" for entity in added))
+
+    async def test_obsolete_status_sensor_is_removed_from_registry(self):
+        hub = MagicMock()
+        hub.doors = [{"mac": "A", "creds": {"user": "u"}}]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        registry = MagicMock()
+        entries = [
+            MagicMock(domain="sensor", platform=const.DOMAIN,
+                      unique_id="mynice_A_last_status_received", entity_id="sensor.renamed"),
+            MagicMock(domain="sensor", platform=const.DOMAIN,
+                      unique_id="mynice_A_connected_since", entity_id="sensor.keep"),
+            MagicMock(domain="sensor", platform="other",
+                      unique_id="mynice_A_last_status_received", entity_id="sensor.other"),
+        ]
+        with patch.object(sensor.er, "async_get", return_value=registry), patch.object(
+            sensor.er, "async_entries_for_config_entry", return_value=entries
+        ):
+            await sensor.async_setup_entry(
+                hass, MagicMock(entry_id="entry"), lambda entities: list(entities)
+            )
+        registry.async_remove.assert_called_once_with("sensor.renamed")
 
     async def test_sensor_reads_status_and_subscribes_to_updates(self):
         hub = MagicMock()
@@ -66,11 +91,11 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         hub = MagicMock()
         timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
         hub.diagnostics_for.return_value = {
-            "last_status_received": timestamp,
+            "connected_since": timestamp,
             "session_duration_seconds": 30,
             "last_local_result": None,
         }
-        status = sensor.NiceDiagnosticSensor(hub, "A", "last_status_received")
+        status = sensor.NiceDiagnosticSensor(hub, "A", "connected_since")
         duration = sensor.NiceDiagnosticSensor(hub, "A", "session_duration_seconds")
         result = sensor.NiceDiagnosticSensor(hub, "A", "last_local_result")
         self.assertEqual(status.native_value, timestamp)
@@ -84,7 +109,7 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(sensor, "async_dispatcher_connect") as connect:
             await status.async_added_to_hass()
             self.assertEqual(connect.call_args.args[1], const.SIGNAL_CONNECTION.format("A"))
-            hub.diagnostics_for.return_value["last_status_received"] = None
+            hub.diagnostics_for.return_value["connected_since"] = None
             connect.call_args.args[2]()
             status.async_write_ha_state.assert_called_once()
             self.assertIsNone(status.native_value)

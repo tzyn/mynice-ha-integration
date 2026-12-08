@@ -55,7 +55,6 @@
       },
       "connected_since": {"name": "Connected since"},
       "session_duration_seconds": {"name": "Session duration"},
-      "last_status_received": {"name": "Last status received"},
       "last_disconnect_at": {"name": "Last disconnect"},
       "last_disconnect_reason": {"name": "Last disconnect reason"},
       "suspected_app_takeovers": {"name": "Suspected app takeovers"},
