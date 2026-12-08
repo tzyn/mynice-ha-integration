@@ -52,6 +52,26 @@ fallback. State and movement arrive as push events, normally within a second.
   `custom_components.mynice` to `info` or `debug` in the logger configuration.
   Command log entries indicate an attempt to send, not confirmation that the gate moved.
 
+### Connection diagnostics
+
+The Connection entity's attributes show the configured local IP and whether local
+control is enabled, the current session's start time and duration, and the last
+status received for that accessory. Session duration updates on status events.
+They also show the last disconnect time and reason, suspected app takeovers, and
+any scheduled reconnect and delay.
+
+Local diagnostics include the last attempt and its result, the last failure and
+its time, consecutive local failures, and the next local retry while using the
+cloud proxy. Cloud API diagnostics include the last successful request, last
+error and its time, and the cached token's expiry. These cloud API observations
+are shared across the account and do not indicate current cloud availability:
+the API is only contacted when needed, independently of the cloud proxy.
+
+Times are UTC; unavailable or not-yet-observed values are empty. History and
+counters reset when the integration reloads; token expiry comes from the cached
+token. Suspected app takeovers are inferred from session errors, not confirmed.
+No additional network probes are performed for these diagnostics.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

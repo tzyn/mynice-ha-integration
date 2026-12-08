@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -31,6 +32,8 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
     async def test_sensor_reads_status_and_subscribes_to_updates(self):
         hub = MagicMock()
         hub.connection_for.return_value = "disconnected"
+        timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        hub.diagnostics_for.return_value = {"last_status_received": timestamp}
         entity = sensor.NiceConnectionSensor(hub, "A")
         entity.hass = MagicMock()
         entity.async_on_remove = MagicMock()
@@ -39,6 +42,9 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             await entity.async_added_to_hass()
             self.assertEqual(connect.call_args.args[1], const.SIGNAL_CONNECTION.format("A"))
             self.assertEqual(entity.native_value, "disconnected")
+            self.assertEqual(entity.extra_state_attributes,
+                             {"last_status_received": timestamp.isoformat()})
+            hub.diagnostics_for.assert_called_with("A")
             hub.connection_for.return_value = "local"
             connect.call_args.args[2]()
             entity.async_write_ha_state.assert_called_once()

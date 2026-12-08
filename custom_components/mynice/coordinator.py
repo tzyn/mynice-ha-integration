@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 from time import monotonic
 
 from homeassistant.config_entries import ConfigEntry
@@ -60,6 +61,27 @@ _LOGGER = logging.getLogger(__name__)
 
 MODE_LOCAL = "local"
 MODE_CLOUD = "cloud"
+
+
+def _failure_reason(err: Exception) -> str:
+    """Describe failures without exposing protocol responses or credentials."""
+    if isinstance(err, NiceSessionError):
+        return f"session rejected (error {err.code})" if err.code else "session rejected"
+    if isinstance(err, asyncio.TimeoutError):
+        return "timeout"
+    if isinstance(err, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(err, ConnectionResetError):
+        return "connection reset"
+    if isinstance(err, OSError):
+        return "network error"
+    if isinstance(err, NiceApiError):
+        if "status timed out" in str(err).lower() or "no status reply" in str(err).lower():
+            return "status timeout"
+        if "socket closed" in str(err).lower():
+            return "socket closed"
+        return "device connection failed"
+    return "unexpected connection error"
 
 
 class _TryLocalAgain(Exception):
@@ -107,6 +129,18 @@ class NiceHub:
         self._healthy_session = False  # True once the current session delivered a STATUS
         self._net_fail = 0  # consecutive network-level failures
         self._proto_fail = 0  # consecutive module/session errors
+        self.connected_since: datetime | None = None
+        self.last_status: dict[str, datetime] = {}
+        self.last_disconnect_at: datetime | None = None
+        self.last_disconnect_reason: str | None = None
+        self.next_reconnect: datetime | None = None
+        self.retry_delay: float | None = None
+        self.next_local_retry: datetime | None = None
+        self.last_local_attempt: datetime | None = None
+        self.last_local_result: str | None = None
+        self.last_local_failure_at: datetime | None = None
+        self.last_local_failure: str | None = None
+        self.local_failures = 0
 
         # mac -> {device_id -> automation_id} routing table, and mac -> creds
         self._route: dict[str, dict[str, int]] = {}
@@ -125,6 +159,8 @@ class NiceHub:
                 len(self._route),
             )
             self.host = None
+        if self.cloud is not None:
+            self.cloud.on_diagnostics = self._notify_diagnostics
 
     # --- lifecycle --------------------------------------------------------- #
     async def async_start(self) -> None:
@@ -167,6 +203,49 @@ class NiceHub:
             return self.mode
         return "disconnected"
 
+    def diagnostics_for(self, mac: str) -> dict:
+        """Return current and historical diagnostics for an accessory."""
+        cloud = self.cloud
+        token = cloud.token if cloud is not None else None
+        expires_at = token.get("_expires_at") if token else None
+        connected_since = (
+            self.connected_since if self.connection_for(mac) != "disconnected" else None
+        )
+        return {
+            "local_ip": self.configured_host,
+            "local_control": (
+                "enabled" if self.host else
+                "multiple_accessories" if self.configured_host else "not_configured"
+            ),
+            "connected_since": connected_since,
+            "session_duration_seconds": (
+                max(0, int((datetime.now(timezone.utc) - connected_since).total_seconds()))
+                if connected_since else None
+            ),
+            "last_status_received": self.last_status.get(mac),
+            "last_disconnect_at": self.last_disconnect_at,
+            "last_disconnect_reason": self.last_disconnect_reason,
+            "suspected_app_takeovers": self._takeovers,
+            "next_reconnect": self.next_reconnect,
+            "retry_delay_seconds": self.retry_delay,
+            "last_local_attempt": self.last_local_attempt,
+            "last_local_result": self.last_local_result,
+            "last_local_failure_at": self.last_local_failure_at,
+            "last_local_failure": self.last_local_failure,
+            "consecutive_local_failures": self.local_failures,
+            "next_local_retry": self.next_local_retry,
+            "last_cloud_api_success": cloud.last_success if cloud is not None else None,
+            "last_cloud_api_error_at": cloud.last_error_at if cloud is not None else None,
+            "last_cloud_api_error": cloud.last_error if cloud is not None else None,
+            "cloud_token_expires": (
+                datetime.fromtimestamp(expires_at, timezone.utc) if expires_at else None
+            ),
+        }
+
+    def _notify_diagnostics(self) -> None:
+        for mac in self._route:
+            async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
+
     # --- commands ---------------------------------------------------------- #
     async def async_door_action(self, door: dict, action: str) -> None:
         """Send open/close/stop for a door over the live socket."""
@@ -189,6 +268,7 @@ class NiceHub:
         async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
 
     def _publish(self, mac: str, statuses: dict[str, str]) -> None:
+        self.last_status[mac] = datetime.now(timezone.utc)
         route = self._route.get(mac, {})
         for dev_id, status in statuses.items():
             automation_id = route.get(dev_id)
@@ -334,12 +414,21 @@ class NiceHub:
         targets = self._targets()
         for index, (mode, host, port) in enumerate(targets):
             self._connecting_mode = mode
+            if mode == MODE_LOCAL:
+                self.last_local_attempt = datetime.now(timezone.utc)
+                self.last_local_result = "in_progress"
+                self._notify_diagnostics()
             try:
                 await self._connect_target(mode, host, port)
             except asyncio.CancelledError:
                 raise
             except (NiceApiError, asyncio.TimeoutError, OSError) as err:
                 self._connecting_mode = None
+                if mode == MODE_LOCAL:
+                    self.last_local_result = "failed"
+                    self.last_local_failure = _failure_reason(err)
+                    self.last_local_failure_at = datetime.now(timezone.utc)
+                    self.local_failures += 1
                 for mac in self._route:
                     self._set_available(mac, False)
                 await self._client.close()
@@ -364,8 +453,15 @@ class NiceHub:
                 _LOGGER.info("Nice: connected via %s path (%s)", mode, host)
             self.mode = self._last_mode = mode
             self._connecting_mode = None
-            for mac in self._route:
-                async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
+            self.connected_since = datetime.now(timezone.utc)
+            if mode == MODE_LOCAL:
+                self.last_local_result = "connected"
+                self.local_failures = 0
+            elif self.host:
+                self.next_local_retry = self.connected_since + timedelta(
+                    seconds=CLOUD_RETRY_LOCAL_INTERVAL
+                )
+            self._notify_diagnostics()
             await self._session_loop(mode)
             return
         # Every target failed: surface a session error in preference, since it
@@ -390,6 +486,7 @@ class NiceHub:
             except _TryLocalAgain:
                 _LOGGER.debug("Nice: re-probing the local module")
             except NiceSessionError as err:
+                self._record_disconnect(err)
                 if self._healthy_session:
                     # A session that worked and then got rejected was taken over by
                     # another client using the same identity (the MyNice app): the
@@ -427,6 +524,7 @@ class NiceHub:
                         self._proto_fail,
                     )
             except Exception as err:  # noqa: BLE001
+                self._record_disconnect(err)
                 self._net_fail += 1
                 delay = self._backoff(self._net_fail)
                 _LOGGER.warning(
@@ -439,6 +537,8 @@ class NiceHub:
             finally:
                 self.mode = None
                 self._connecting_mode = None
+                self.connected_since = None
+                self.next_local_retry = None
                 for mac in self._route:
                     self._set_available(mac, False)
                 await self._client.close()
@@ -448,4 +548,24 @@ class NiceHub:
                 # Rejected before it ever worked: the credentials may have changed.
                 await self._refresh_credentials()
             if delay:
-                await asyncio.sleep(delay)
+                self.retry_delay = delay
+                self.next_reconnect = datetime.now(timezone.utc) + timedelta(seconds=delay)
+                self._notify_diagnostics()
+                try:
+                    await asyncio.sleep(delay)
+                finally:
+                    self.retry_delay = None
+                    self.next_reconnect = None
+                    self._notify_diagnostics()
+
+    def _record_disconnect(self, err: Exception) -> None:
+        if self.mode is None:
+            return
+        now = datetime.now(timezone.utc)
+        reason = _failure_reason(err)
+        self.last_disconnect_at = now
+        self.last_disconnect_reason = reason
+        if self.mode == MODE_LOCAL:
+            self.last_local_failure_at = now
+            self.last_local_failure = reason
+            self.local_failures += 1

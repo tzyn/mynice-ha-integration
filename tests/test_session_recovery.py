@@ -6,12 +6,15 @@ they were rewritten for the hub that tries the local module first.
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import time
 from types import ModuleType
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+
+import aiohttp
 
 
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / "mynice"
@@ -137,6 +140,50 @@ class CloudRecoveryTests(unittest.IsolatedAsyncioTestCase):
             await self.cloud._request("GET", "resource")
 
         self.assertEqual(self.session.request.call_count, 2)
+
+    async def test_cloud_diagnostics_record_success_and_sanitized_failure(self):
+        notify = MagicMock()
+        self.cloud.on_diagnostics = notify
+        self.session.request.side_effect = [
+            response(200, {"data": "ok"}),
+            aiohttp.ClientConnectionError("private response"),
+        ]
+        await self.cloud._request("GET", "resource")
+        self.assertIsNotNone(self.cloud.last_success)
+        with self.assertRaises(api.NiceApiError):
+            await self.cloud._request("GET", "resource")
+        self.assertEqual(self.cloud.last_error, "network error")
+        self.assertIsNotNone(self.cloud.last_error_at)
+        self.assertEqual(notify.call_count, 2)
+
+    async def test_auth_request_and_token_changes_notify_diagnostics(self):
+        notify = MagicMock()
+        self.cloud.on_diagnostics = notify
+        token_response = response(200, {})
+        token_response.__aenter__.return_value.text = AsyncMock(
+            return_value='{"access_token": "new", "expires_in": 3600}'
+        )
+        self.session.post.return_value = token_response
+        await self.cloud.async_login()
+        self.assertIsNotNone(self.cloud.last_success)
+        self.assertGreater(self.cloud.token["_expires_at"], time.time())
+        self.assertEqual(notify.call_count, 2)
+
+    async def test_cloud_timeout_preserves_network_error_handling(self):
+        self.session.request.side_effect = aiohttp.ServerTimeoutError("timeout")
+        with self.assertRaises(api.NiceApiError):
+            await self.cloud._request("GET", "resource")
+        self.assertEqual(self.cloud.last_error, "timeout")
+
+    async def test_invalid_cloud_response_is_recorded_without_its_contents(self):
+        context = response(200, {})
+        context.__aenter__.return_value.json.side_effect = json.JSONDecodeError(
+            "invalid", "private response", 0
+        )
+        self.session.request.return_value = context
+        with self.assertRaises(json.JSONDecodeError):
+            await self.cloud._request("GET", "resource")
+        self.assertEqual(self.cloud.last_error, "invalid response")
 
 
 if __name__ == "__main__":

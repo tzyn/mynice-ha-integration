@@ -4,11 +4,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import json
 import logging
 import random
 import re
 import ssl
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable
 
 import aiohttp
@@ -46,6 +48,14 @@ class NiceSessionError(NiceApiError):
     def __init__(self, message: str, code: int | None = None) -> None:
         super().__init__(message)
         self.code = code
+
+
+def _cloud_client_error(err: aiohttp.ClientError) -> str:
+    if isinstance(err, asyncio.TimeoutError):
+        return "timeout"
+    if isinstance(err, aiohttp.ContentTypeError):
+        return "invalid response"
+    return "network error"
 
 
 def mask(value: str | None, keep: int = 4) -> str:
@@ -189,6 +199,20 @@ class NiceCloud:
         self.password = password
         self._token = dict(token) if token else None
         self._on_token = on_token
+        self.on_diagnostics: Callable[[], None] | None = None
+        self.last_success: datetime | None = None
+        self.last_error_at: datetime | None = None
+        self.last_error: str | None = None
+
+    def _record_cloud_result(self, error: str | None = None) -> None:
+        now = datetime.now(timezone.utc)
+        if error is None:
+            self.last_success = now
+        else:
+            self.last_error_at = now
+            self.last_error = error
+        if self.on_diagnostics is not None:
+            self.on_diagnostics()
 
     @property
     def token(self) -> dict | None:
@@ -203,6 +227,8 @@ class NiceCloud:
         self._token = tok
         if self._on_token:
             self._on_token(tok)
+        if self.on_diagnostics is not None:
+            self.on_diagnostics()
 
     async def _token_request(self, params: dict[str, str]) -> dict:
         try:
@@ -218,16 +244,25 @@ class NiceCloud:
             ) as r:
                 body = await r.text()
                 if r.status != 200:
+                    self._record_cloud_result(f"authentication failed (HTTP {r.status})")
                     raise NiceAuthError(f"token request failed ({r.status}): {body[:200]}")
-                import json
-
-                return json.loads(body)
+                result = json.loads(body)
+                self._record_cloud_result()
+                return result
+        except json.JSONDecodeError:
+            self._record_cloud_result("invalid response")
+            raise
         except aiohttp.ClientError as err:
+            self._record_cloud_result(_cloud_client_error(err))
             raise NiceApiError(f"network error during auth: {err}") from err
+        except asyncio.TimeoutError:
+            self._record_cloud_result("timeout")
+            raise
 
     async def async_login(self) -> None:
         """Full password grant. Requires username/password to be set."""
         if not self.username or not self.password:
+            self._record_cloud_result("credentials unavailable")
             raise NiceAuthError("no credentials available for password login")
         _LOGGER.debug("Nice: password login")
         tok = await self._token_request(
@@ -238,6 +273,7 @@ class NiceCloud:
             }
         )
         if not tok.get("access_token"):
+            self._record_cloud_result("authentication response missing access token")
             raise NiceAuthError("login response missing access_token")
         self._store_token(tok)
 
@@ -255,6 +291,7 @@ class NiceCloud:
         except NiceAuthError:
             return False
         if not tok.get("access_token"):
+            self._record_cloud_result("authentication response missing access token")
             return False
         # refresh responses sometimes omit refresh_token; keep the old one
         tok.setdefault("refresh_token", self._token.get("refresh_token"))
@@ -291,17 +328,31 @@ class NiceCloud:
                     **kw,
                 ) as r:
                     if r.status == 401 and attempt == 1:
+                        self._record_cloud_result("authentication failed (HTTP 401)")
                         if self._token:
                             self._token["_expires_at"] = 0
+                            if self.on_diagnostics is not None:
+                                self.on_diagnostics()
                         continue
                     if r.status == 401:
+                        self._record_cloud_result("authentication failed (HTTP 401)")
                         raise NiceAuthError(f"{path} rejected renewed credentials")
                     if r.status != 200:
                         text = await r.text()
+                        self._record_cloud_result(f"request failed (HTTP {r.status})")
                         raise NiceApiError(f"{path} failed ({r.status}): {text[:200]}")
-                    return await r.json()
+                    result = await r.json()
+                    self._record_cloud_result()
+                    return result
+            except json.JSONDecodeError:
+                self._record_cloud_result("invalid response")
+                raise
             except aiohttp.ClientError as err:
+                self._record_cloud_result(_cloud_client_error(err))
                 raise NiceApiError(f"network error on {path}: {err}") from err
+            except asyncio.TimeoutError:
+                self._record_cloud_result("timeout")
+                raise
         raise NiceApiError(f"{path} failed after re-auth")
 
     async def async_discover(self) -> list[dict]:

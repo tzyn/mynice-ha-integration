@@ -1,6 +1,8 @@
 """Connection diagnostics for Nice accessories."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -55,3 +57,10 @@ class NiceConnectionSensor(SensorEntity):
     @property
     def native_value(self) -> str:
         return self._hub.connection_for(self._mac)
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {
+            key: value.isoformat() if isinstance(value, datetime) else value
+            for key, value in self._hub.diagnostics_for(self._mac).items()
+        }

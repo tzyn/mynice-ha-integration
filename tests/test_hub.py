@@ -163,6 +163,51 @@ class BackoffTests(unittest.IsolatedAsyncioTestCase):
         hub._set_available("M", False)
         self.assertEqual(hub.connection_for("M"), "disconnected")
 
+    async def test_diagnostics_follow_disconnect_and_retry(self):
+        hub = make_hub([self.door], host="127.0.0.1")
+        hub._client = MagicMock()
+        hub._client.close = AsyncMock()
+        observed = []
+
+        async def fail():
+            hub.mode = "local"
+            hub._healthy_session = True
+            hub._session_started = coordinator.monotonic()
+            raise api.NiceSessionError("private response", 3)
+
+        async def sleep(delay):
+            observed.append(hub.diagnostics_for("M"))
+            hub._stopping = True
+
+        hub._connect_and_run = fail
+        with patch.object(coordinator.asyncio, "sleep", side_effect=sleep):
+            with self.assertLogs(LOGGER, "WARNING"):
+                await hub._run()
+        info = observed[0]
+        self.assertEqual(info["local_ip"], "127.0.0.1")
+        self.assertEqual(info["local_control"], "enabled")
+        self.assertEqual(info["last_disconnect_reason"], "session rejected (error 3)")
+        self.assertEqual(info["last_local_failure"], "session rejected (error 3)")
+        self.assertIsNotNone(info["last_disconnect_at"])
+        self.assertIsNotNone(info["last_local_failure_at"])
+        self.assertEqual(info["consecutive_local_failures"], 1)
+        self.assertEqual(info["suspected_app_takeovers"], 1)
+        self.assertEqual(info["retry_delay_seconds"], 60)
+        self.assertIsNotNone(info["next_reconnect"])
+        self.assertIsNone(hub.next_reconnect)
+        self.assertIsNone(hub.retry_delay)
+
+    async def test_cloud_diagnostics_notify_each_accessory(self):
+        cloud = api.NiceCloud(MagicMock(), token={"_expires_at": 2000000000})
+        hub = make_hub([self.door], cloud=cloud)
+        dispatch.reset_mock()
+        cloud._record_cloud_result("network error")
+        info = hub.diagnostics_for("M")
+        self.assertEqual(info["last_cloud_api_error"], "network error")
+        self.assertIsNotNone(info["last_cloud_api_error_at"])
+        self.assertEqual(info["cloud_token_expires"].timestamp(), 2000000000)
+        dispatch.assert_any_call(hub.hass, const.SIGNAL_CONNECTION.format("M"))
+
     async def test_wait_between_retries_can_be_cancelled(self):
         self.hub._connect_and_run = AsyncMock(side_effect=api.NiceApiError("x"))
         with patch.object(coordinator.asyncio, "sleep", side_effect=asyncio.CancelledError):
@@ -295,6 +340,15 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
             self.start(hub)
             with self.assertLogs(LOGGER, "WARNING"):
                 await wait_for(lambda: hub.connection_for(door["mac"]) == "cloud")
+            info = hub.diagnostics_for(door["mac"])
+            self.assertEqual(info["last_local_result"], "failed")
+            self.assertIsNotNone(info["last_local_attempt"])
+            self.assertIsNotNone(info["last_local_failure_at"])
+            self.assertEqual(info["consecutive_local_failures"], 1)
+            self.assertIsNotNone(info["connected_since"])
+            self.assertGreaterEqual(info["session_duration_seconds"], 0)
+            self.assertIsNotNone(info["last_status_received"])
+            self.assertIsNotNone(info["next_local_retry"])
             with self.assertLogs(LOGGER, "INFO") as logs:
                 await hub.async_door_action(door, "close")
             await wait_for(lambda: self.cloud_mod.changes == ["close"])
@@ -304,6 +358,9 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("close command" in message and "via cloud" in message
                             for message in logs.output))
         self.assertEqual(hub.connection_for(door["mac"]), "disconnected")
+        self.assertIsNone(hub.diagnostics_for(door["mac"])["connected_since"])
+        self.assertIsNone(hub.diagnostics_for(door["mac"])["session_duration_seconds"])
+        self.assertIsNone(hub.diagnostics_for(door["mac"])["next_local_retry"])
         self.assertIn("cloud", transitions)
         self.assertEqual(transitions[-1], "disconnected")
 
@@ -368,6 +425,10 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
             self.local.always_error = None  # module recovers
             await wait_for(lambda: hub.mode == "local", timeout=6)
             self.assertEqual(hub.connection_for(self.local.mac), "local")
+            info = hub.diagnostics_for(self.local.mac)
+            self.assertEqual(info["last_local_result"], "connected")
+            self.assertEqual(info["consecutive_local_failures"], 0)
+            self.assertIsNone(info["next_local_retry"])
 
     async def test_two_accessories_disable_the_local_ip(self):
         d1, d2 = make_door(self.local, 1), make_door(self.cloud_mod, 2)
@@ -376,6 +437,8 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
             hub = make_hub([d1, d2], host="127.0.0.1")
         self.assertIsNone(hub.host)
         self.assertTrue(any("ignored" in m for m in logs.output))
+        self.assertEqual(hub.diagnostics_for(d1["mac"])["local_control"],
+                         "multiple_accessories")
 
 
 class LoggingHygieneTests(unittest.IsolatedAsyncioTestCase):
