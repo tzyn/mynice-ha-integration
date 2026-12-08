@@ -19,8 +19,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from time import monotonic
 
 from homeassistant.config_entries import ConfigEntry
@@ -39,6 +40,7 @@ from .api import (
     parse_error,
     raise_for_session_error,
 )
+from .calibration import CalibrationError, CalibrationRun, ObservedOpening
 from .const import (
     CLOUD_RETRY_LOCAL_INTERVAL,
     DEFAULT_YIELD_INITIAL,
@@ -58,12 +60,15 @@ from .const import (
     SIGNAL_CONNECTION,
     SIGNAL_COMMAND,
     SIGNAL_OBSTRUCTION,
+    SIGNAL_POSITION_ESTIMATE,
+    SIGNAL_CALIBRATION,
     SIGNAL_STATE,
     SIGNAL_T4,
     STATUS_REPLY_TIMEOUT,
     T4_ACTIONS,
     DOOR_ACTIONS,
 )
+from .position import GatePositionEstimate
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,6 +140,14 @@ class NiceHub:
         self._last_mode: str | None = None  # last path that connected (log noise control)
         self._states: dict[int, str] = {}  # automation_id -> last DoorStatus
         self._obstructions: dict[int, bool | None] = {}
+        self._position_estimates: dict[int, GatePositionEstimate] = {}
+        self._calibration_selection: dict[int, str] = {}
+        self._calibration_runs: dict[int, CalibrationRun] = {}
+        self._calibration_tasks: dict[int, asyncio.Task] = {}
+        self._calibration_status: dict[int, str] = {}
+        self._calibration_errors: dict[int, str] = {}
+        self._calibration_times: dict[int, dict[str, float]] = {}
+        self._observed_openings: dict[int, ObservedOpening] = {}
         self._available: dict[int, bool] = {}  # automation_id -> session up?
         self._t4_allowed: dict[str, dict[str, int]] = {}
         self._selected_commands: dict[int, str] = {}
@@ -191,6 +204,12 @@ class NiceHub:
     async def async_stop(self) -> None:
         self._stopping = True
         async with self._lifecycle_lock:
+            for run in self._calibration_runs.values():
+                run.abort("Integration is stopping")
+            for task in self._calibration_tasks.values():
+                task.cancel()
+            if self._calibration_tasks:
+                await asyncio.gather(*self._calibration_tasks.values(), return_exceptions=True)
             if self._task is not None:
                 self._task.cancel()
                 try:
@@ -225,6 +244,149 @@ class NiceHub:
 
     def obstruction_for(self, automation_id: int) -> bool | None:
         return self._obstructions.get(automation_id)
+
+    def position_estimate_for(self, automation_id: int) -> str | None:
+        estimate = self._position_estimates.get(automation_id)
+        return estimate.value if estimate else None
+
+    def set_minimum_opening_time(self, automation_id: int, seconds: float) -> None:
+        estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
+        estimate.set_minimum_opening_time(seconds)
+        async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
+
+    def calibration_options_for(self, door: dict) -> list[str]:
+        supported = self.t4_actions_for(door)
+        return ["all", *(f"partial_open_{i}" for i in (1, 2, 3)
+                         if f"partial_open_{i}" in supported)]
+
+    def calibration_selection_for(self, door: dict) -> str:
+        return self._calibration_selection.get(door["automation_id"], "all")
+
+    def select_calibration(self, door: dict, selection: str) -> None:
+        automation_id = door["automation_id"]
+        if automation_id in self._calibration_runs:
+            raise NiceApiError("Calibration is already running")
+        if selection not in self.calibration_options_for(door):
+            raise NiceApiError("Partial-opening selection is not available")
+        self._calibration_selection[automation_id] = selection
+        async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+
+    def restore_calibration_selection(self, door: dict, selection: str) -> None:
+        if selection in ("all", "partial_open_1", "partial_open_2", "partial_open_3"):
+            self._calibration_selection[door["automation_id"]] = selection
+            async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(door["automation_id"]))
+
+    def calibration_status_for(self, automation_id: int) -> str:
+        return self._calibration_status.get(automation_id, "idle")
+
+    def calibration_error_for(self, automation_id: int) -> str | None:
+        return self._calibration_errors.get(automation_id)
+
+    def calibration_time_for(self, automation_id: int, action: str) -> float | None:
+        return self._calibration_times.get(automation_id, {}).get(action)
+
+    def restore_calibration_time(self, automation_id: int, action: str, seconds: float) -> None:
+        if (self.calibration_status_for(automation_id) == "completed"
+                or action in self._calibration_times.get(automation_id, {})):
+            return
+        self._calibration_times.setdefault(automation_id, {})[action] = seconds
+        async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+
+    def _record_observed_opening(self, automation_id: int, result: tuple[str, float] | None) -> None:
+        if result is None:
+            return
+        action, seconds = result
+        self._calibration_times.setdefault(automation_id, {})[action] = seconds
+        async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+
+    def calibration_actions_for(self, door: dict) -> list[str]:
+        options = self.calibration_options_for(door)[1:]
+        selection = self.calibration_selection_for(door)
+        return options if selection == "all" else [selection] if selection in options else []
+
+    def calibration_ready_for(self, door: dict) -> bool:
+        automation_id = door["automation_id"]
+        mac = door.get("mac")
+        accessory_automations = self._route.get(mac, {}).values()
+        return (
+            not self._stopping
+            and str(door.get("device_id")) == "1"
+            and not any(item in self._calibration_runs for item in accessory_automations)
+            and self.available_for(automation_id)
+            and self.state_for(automation_id) == "closed"
+            and self.obstruction_for(automation_id) is False
+            and bool(self.calibration_actions_for(door))
+        )
+
+    async def async_start_calibration(self, door: dict) -> None:
+        """Start an explicitly requested calibration without waiting for movements."""
+        if not self.calibration_ready_for(door):
+            raise NiceApiError(
+                "Calibration requires a closed, connected gate, no obstruction and supported partial commands"
+            )
+        automation_id = door["automation_id"]
+        run = CalibrationRun()
+        actions = self.calibration_actions_for(door)
+        self._calibration_runs[automation_id] = run
+        self._calibration_status[automation_id] = "running"
+        self._calibration_errors.pop(automation_id, None)
+        self._notify_calibration(door["mac"])
+        self._calibration_tasks[automation_id] = self.hass.async_create_task(
+            self._run_calibration(door, actions, run), f"mynice_calibration_{automation_id}"
+        )
+
+    async def _run_calibration(self, door: dict, actions: list[str], run: CalibrationRun) -> None:
+        automation_id = door["automation_id"]
+        succeeded = False
+        try:
+            results = {"full_open": await self._calibration_move(door, run, "open")}
+            for action in actions:
+                await self._calibration_move(door, run, "close")
+                results[action] = await self._calibration_move(door, run, action)
+            run.check()
+            self._calibration_times[automation_id] = results
+            self._calibration_status[automation_id] = "completed"
+            succeeded = True
+        except CalibrationError as err:
+            self._calibration_errors[automation_id] = str(err)
+            _LOGGER.warning("Nice: calibration interrupted for %s: %s", automation_id, err)
+        except (NiceApiError, OSError, asyncio.TimeoutError) as err:
+            self._calibration_errors[automation_id] = "Device command failed"
+            _LOGGER.warning("Nice: calibration failed for %s: %s", automation_id, err)
+        finally:
+            if not succeeded:
+                self._calibration_status[automation_id] = "failed"
+                self._calibration_errors.setdefault(automation_id, "Calibration interrupted")
+            self._calibration_runs.pop(automation_id, None)
+            self._calibration_tasks.pop(automation_id, None)
+            self._notify_calibration(door["mac"])
+
+    def _notify_calibration(self, mac: str) -> None:
+        for automation_id in self._route.get(mac, {}).values():
+            async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+
+    async def _calibration_move(self, door: dict, run: CalibrationRun, action: str) -> float:
+        automation_id = door["automation_id"]
+        run.prepare()
+        expected = "open" if action == "close" else "closed"
+
+        async def send() -> None:
+            run.check()
+            if (
+                not self.available_for(automation_id)
+                or self.obstruction_for(automation_id) is not False
+                or self.state_for(automation_id) != expected
+            ):
+                raise CalibrationError("Gate is not in the expected safe starting state")
+            if action in ("open", "close"):
+                await self.async_door_action(door, action, _calibration=True)
+            else:
+                await self.async_t4_action(door, action, _calibration=True)
+
+        await run.send(send)
+        run.check()
+        moving, finished = ("closing", "closed") if action == "close" else ("opening", "open")
+        return await run.wait_for_movement(moving, finished)
 
     def available_for(self, automation_id: int) -> bool:
         return self._available.get(automation_id, False)
@@ -283,7 +445,48 @@ class NiceHub:
             async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
 
     # --- commands ---------------------------------------------------------- #
-    async def async_door_action(self, door: dict, action: str) -> None:
+    async def _send_tracked_command(
+        self, door: dict, target: str | None, send: Callable[[], Awaitable[None]],
+        *, calibration: bool = False, timing_action: str | None = None,
+    ) -> None:
+        automation_id = door["automation_id"]
+        run = self._calibration_runs.get(automation_id)
+        if calibration:
+            if run is None:
+                raise CalibrationError("Calibration is no longer active")
+            run.check()
+        else:
+            for other_id in self._route.get(door.get("mac"), {}).values():
+                other_run = self._calibration_runs.get(other_id)
+                if other_run is not None:
+                    other_run.abort("Another gate command interrupted calibration")
+        for other_id in self._route.get(door.get("mac"), {}).values():
+            observed = self._observed_openings.get(other_id)
+            if observed is not None:
+                observed.reset()
+        observed = self._observed_openings.setdefault(automation_id, ObservedOpening())
+        if (calibration or not self.available_for(automation_id)
+                or self.state_for(automation_id) != "closed"
+                or self.obstruction_for(automation_id) is True):
+            timing_action = None
+        observation_generation = observed.begin(timing_action, monotonic())
+        estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
+        generation = estimate.begin(target, monotonic(), self.obstruction_for(automation_id))
+        async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
+        sent = False
+        try:
+            await send()
+            sent = True
+        finally:
+            self._record_observed_opening(
+                automation_id, observed.finish(observation_generation, sent)
+            )
+            previous = estimate.value
+            estimate.finish(generation, sent)
+            if estimate.value != previous:
+                async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
+
+    async def async_door_action(self, door: dict, action: str, *, _calibration: bool = False) -> None:
         """Send open/close/stop for a door over the live socket."""
         mac = door.get("mac")
         if not self._client.connected or not self._client.has_session(mac):
@@ -292,7 +495,12 @@ class NiceHub:
             "Nice: sending %s command to %s via %s",
             action, mac, self.mode or self._connecting_mode,
         )
-        await self._client.send_change(mac, action)
+        await self._send_tracked_command(
+            door, "full" if action == "open" else None,
+            lambda: self._client.send_change(mac, action),
+            calibration=_calibration,
+            timing_action="full_open" if action == "open" and str(door.get("device_id")) == "1" else None,
+        )
 
     def t4_actions_for(self, door: dict) -> set[str]:
         mac, device_id = door.get("mac"), str(door.get("device_id", ""))
@@ -333,7 +541,7 @@ class NiceHub:
         else:
             await self.async_t4_action(door, command)
 
-    async def async_t4_action(self, door: dict, action: str) -> None:
+    async def async_t4_action(self, door: dict, action: str, *, _calibration: bool = False) -> None:
         """Send an advertised, supported routine command on the live session."""
         mac, device_id = door.get("mac"), str(door.get("device_id", ""))
         if action not in self.t4_actions_for(door):
@@ -341,7 +549,23 @@ class NiceHub:
         if not self._client.connected or not self._client.has_session(mac):
             raise NiceApiError(f"device {mac} is not connected")
         _LOGGER.info("Nice: sending %s command to %s via %s", action, mac, self.mode)
-        await self._client.send_t4_change(mac, device_id, T4_ACTIONS[action])
+        send = partial(self._client.send_t4_change, mac, device_id, T4_ACTIONS[action])
+        if action in ("courtesy_light_timer", "courtesy_light_toggle"):
+            await send()
+        else:
+            target = (
+                "full" if action == "remote_open" else
+                "partial" if action in self.calibration_actions_for(door) else
+                None
+            )
+            timing_action = (
+                "full_open" if action == "remote_open" else
+                action if action in ("partial_open_1", "partial_open_2", "partial_open_3") else
+                None
+            )
+            await self._send_tracked_command(
+                door, target, send, calibration=_calibration, timing_action=timing_action
+            )
 
     # --- internals --------------------------------------------------------- #
     def _set_available(self, mac: str, available: bool) -> None:
@@ -349,6 +573,15 @@ class NiceHub:
             self._available[automation_id] = available
             if not available:
                 self._obstructions.pop(automation_id, None)
+                run = self._calibration_runs.get(automation_id)
+                if run:
+                    run.abort("The gate disconnected")
+                estimate = self._position_estimates.get(automation_id)
+                if estimate:
+                    estimate.reset()
+                observed = self._observed_openings.get(automation_id)
+                if observed:
+                    observed.reset()
             async_dispatcher_send(
                 self.hass, SIGNAL_AVAILABLE.format(automation_id), available
             )
@@ -361,6 +594,18 @@ class NiceHub:
             if automation_id is None or self.obstruction_for(automation_id) == value:
                 continue
             self._obstructions[automation_id] = value
+            observed = self._observed_openings.get(automation_id)
+            if observed and value is True:
+                observed.reset()
+            run = self._calibration_runs.get(automation_id)
+            if run and value is not False:
+                run.abort("Obstruction detected or obstruction state unknown")
+            estimate = self._position_estimates.get(automation_id)
+            if estimate:
+                old_value = estimate.value
+                estimate.obstruction(value)
+                if estimate.value != old_value:
+                    async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
             async_dispatcher_send(self.hass, SIGNAL_OBSTRUCTION.format(automation_id))
 
     def _publish(self, mac: str, statuses: dict[str, str]) -> None:
@@ -375,7 +620,19 @@ class NiceHub:
                 continue
             if self._states.get(automation_id) != status:
                 _LOGGER.debug("Nice door %s -> %s", automation_id, status)
+            estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
+            observed = self._observed_openings.get(automation_id)
+            if observed:
+                self._record_observed_opening(automation_id, observed.update(status, monotonic()))
+            old_value = estimate.value
+            estimate.update(status, monotonic())
+            estimate.obstruction(self.obstruction_for(automation_id))
+            if estimate.value != old_value:
+                async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
             self._states[automation_id] = status
+            run = self._calibration_runs.get(automation_id)
+            if run:
+                run.publish(status)
             async_dispatcher_send(
                 self.hass, SIGNAL_STATE.format(automation_id), status
             )

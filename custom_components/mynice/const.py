@@ -19,7 +19,8 @@ DEFAULT_YIELD_INITIAL = 60
 DEFAULT_YIELD_MAX = 300
 DEFAULT_YIELD_RESET = 600  # a session that lasted this long clears the takeover count
 PLATFORMS = [
-    Platform.COVER, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT
+    Platform.COVER, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT,
+    Platform.NUMBER,
 ]
 
 # --- Cloud REST (OAuth2) ---------------------------------------------------- #
@@ -58,6 +59,8 @@ SETTLED_STATES = {STATE_OPEN, STATE_CLOSED, STATE_STOPPED}
 # Dispatcher signals to cover entities (formatted with the automation id).
 SIGNAL_STATE = f"{DOMAIN}_state_{{}}"
 SIGNAL_OBSTRUCTION = f"{DOMAIN}_obstruction_{{}}"
+SIGNAL_POSITION_ESTIMATE = f"{DOMAIN}_position_estimate_{{}}"
+SIGNAL_CALIBRATION = f"{DOMAIN}_calibration_{{}}"
 SIGNAL_AVAILABLE = f"{DOMAIN}_avail_{{}}"
 SIGNAL_CONNECTION = f"{DOMAIN}_connection_{{}}"
 SIGNAL_T4 = f"{DOMAIN}_t4_{{}}"

@@ -37,9 +37,19 @@
     },
     "button": {
       "reconnect": {"name": "Reconnect"},
-      "execute_command": {"name": "Execute command"}
+      "execute_command": {"name": "Execute command"},
+      "calibrate": {"name": "Calibrate gate states"}
     },
     "select": {
+      "calibration_partial": {
+        "name": "Partial opening for calibration",
+        "state": {
+          "all": "All supported",
+          "partial_open_1": "Partial open 1",
+          "partial_open_2": "Partial open 2",
+          "partial_open_3": "Partial open 3"
+        }
+      },
       "command": {
         "name": "Command",
         "state": {
@@ -64,7 +74,30 @@
         }
       }
     },
+    "number": {
+      "minimum_opening_time": {"name": "Minimum full opening time"}
+    },
     "sensor": {
+      "calibration_status": {
+        "name": "Calibration status",
+        "state": {
+          "idle": "Idle",
+          "running": "Running",
+          "completed": "Completed",
+          "failed": "Failed"
+        }
+      },
+      "calibration_full_open": {"name": "Calibrated full opening time"},
+      "calibration_partial_open_1": {"name": "Calibrated partial opening 1 time"},
+      "calibration_partial_open_2": {"name": "Calibrated partial opening 2 time"},
+      "calibration_partial_open_3": {"name": "Calibrated partial opening 3 time"},
+      "estimated_gate_state": {
+        "name": "Estimated gate state",
+        "state": {
+          "partially_open": "Partially opened",
+          "fully_open": "Fully opened"
+        }
+      },
       "connection": {
         "name": "Connection",
         "state": {

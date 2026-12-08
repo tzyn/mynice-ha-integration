@@ -21,6 +21,7 @@ _STUBS = (
     "homeassistant.components.binary_sensor",
     "homeassistant.components.button",
     "homeassistant.components.cover",
+    "homeassistant.components.number",
     "homeassistant.components.select",
     "homeassistant.components.sensor",
     "homeassistant.config_entries",
@@ -33,6 +34,7 @@ _STUBS = (
     "homeassistant.helpers.entity_platform",
     "homeassistant.helpers.entity",
     "homeassistant.helpers.entity_registry",
+    "homeassistant.helpers.restore_state",
 )
 
 dispatch = MagicMock(name="async_dispatcher_send")
@@ -40,6 +42,16 @@ dispatch = MagicMock(name="async_dispatcher_send")
 
 class HomeAssistantError(Exception):
     pass
+
+
+class RestoreNumber:
+    async def async_added_to_hass(self):
+        pass
+
+
+class RestoreEntity:
+    async def async_added_to_hass(self):
+        pass
 
 
 def _install_stubs() -> None:
@@ -51,6 +63,8 @@ def _install_stubs() -> None:
         "BinarySensorDeviceClass", (), {"PROBLEM": "problem"}
     )
     mods["homeassistant.components.button"].ButtonEntity = type("ButtonEntity", (), {})
+    mods["homeassistant.components.number"].RestoreNumber = RestoreNumber
+    mods["homeassistant.components.number"].NumberMode = type("NumberMode", (), {"BOX": "box"})
     mods["homeassistant.components.cover"].CoverEntity = type("CoverEntity", (), {})
     mods["homeassistant.components.cover"].CoverDeviceClass = type(
         "CoverDeviceClass", (), {"GATE": "gate", "GARAGE": "garage"}
@@ -59,6 +73,7 @@ def _install_stubs() -> None:
         "CoverEntityFeature", (), {"OPEN": 1, "CLOSE": 2, "STOP": 4}
     )
     mods["homeassistant.components.sensor"].SensorEntity = type("SensorEntity", (), {})
+    mods["homeassistant.components.sensor"].RestoreSensor = type("RestoreSensor", (RestoreEntity,), {})
     mods["homeassistant.components.select"].SelectEntity = type("SelectEntity", (), {})
     mods["homeassistant.components.sensor"].SensorDeviceClass = type(
         "SensorDeviceClass", (), {"ENUM": "enum", "TIMESTAMP": "timestamp", "DURATION": "duration"}
@@ -74,9 +89,10 @@ def _install_stubs() -> None:
     mods["homeassistant.helpers.dispatcher"].async_dispatcher_connect = MagicMock()
     mods["homeassistant.helpers.entity_platform"].AddEntitiesCallback = MagicMock()
     mods["homeassistant.helpers.entity"].EntityCategory = type(
-        "EntityCategory", (), {"DIAGNOSTIC": "diagnostic"}
+        "EntityCategory", (), {"DIAGNOSTIC": "diagnostic", "CONFIG": "config"}
     )
     mods["homeassistant.helpers.entity_registry"].async_get = MagicMock()
+    mods["homeassistant.helpers.restore_state"].RestoreEntity = RestoreEntity
     mods["homeassistant.helpers.entity_registry"].async_entries_for_config_entry = MagicMock(
         return_value=[]
     )
@@ -102,9 +118,12 @@ sys.modules[PACKAGE] = _package
 
 const = _load("const")
 api = _load("api")
+calibration = _load("calibration")
+position = _load("position")
 coordinator = _load("coordinator")
 cover = _load("cover")
 sensor = _load("sensor")
 button = _load("button")
 select = _load("select")
 binary_sensor = _load("binary_sensor")
+number = _load("number")

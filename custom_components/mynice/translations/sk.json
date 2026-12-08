@@ -37,9 +37,19 @@
     },
     "button": {
       "reconnect": {"name": "Znovu pripojiť"},
-      "execute_command": {"name": "Vykonať príkaz"}
+      "execute_command": {"name": "Vykonať príkaz"},
+      "calibrate": {"name": "Kalibrovať stavy brány"}
     },
     "select": {
+      "calibration_partial": {
+        "name": "Čiastočné otvorenie na kalibráciu",
+        "state": {
+          "all": "Všetky podporované",
+          "partial_open_1": "Čiastočné otvorenie 1",
+          "partial_open_2": "Čiastočné otvorenie 2",
+          "partial_open_3": "Čiastočné otvorenie 3"
+        }
+      },
       "command": {
         "name": "Príkaz",
         "state": {
@@ -64,7 +74,30 @@
         }
       }
     },
+    "number": {
+      "minimum_opening_time": {"name": "Minimálny čas úplného otvorenia"}
+    },
     "sensor": {
+      "calibration_status": {
+        "name": "Stav kalibrácie",
+        "state": {
+          "idle": "Nečinná",
+          "running": "Prebieha",
+          "completed": "Dokončená",
+          "failed": "Zlyhala"
+        }
+      },
+      "calibration_full_open": {"name": "Kalibrovaný čas úplného otvorenia"},
+      "calibration_partial_open_1": {"name": "Kalibrovaný čas čiastočného otvorenia 1"},
+      "calibration_partial_open_2": {"name": "Kalibrovaný čas čiastočného otvorenia 2"},
+      "calibration_partial_open_3": {"name": "Kalibrovaný čas čiastočného otvorenia 3"},
+      "estimated_gate_state": {
+        "name": "Odhadovaný stav brány",
+        "state": {
+          "partially_open": "Čiastočne otvorená",
+          "fully_open": "Úplne otvorená"
+        }
+      },
       "connection": {
         "name": "Pripojenie",
         "state": {

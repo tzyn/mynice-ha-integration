@@ -382,6 +382,54 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         hub._set_available(door["mac"], False)
         self.assertIsNone(hub.obstruction_for(12345))
 
+    async def test_estimated_state_follows_live_opening_events(self):
+        self.local.t4_mask = "22"
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        self.start(hub)
+        await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
+        self.assertIsNone(hub.position_estimate_for(12345))
+        hub.select_command(door, "partial_open_1")
+        await hub.async_execute_command(door)
+        await wait_for(lambda: self.local.changes == ["t4:MDA1"])
+        await self.local.push("opening")
+        await wait_for(lambda: hub.state_for(12345) == "opening")
+        self.assertIsNone(hub.position_estimate_for(12345))
+        await self.local.push("open")
+        await wait_for(lambda: hub.position_estimate_for(12345) == "partially_open")
+        await self.local.push("closed")
+        await wait_for(lambda: hub.state_for(12345) == "closed")
+        self.assertIsNone(hub.position_estimate_for(12345))
+        await hub.async_door_action(door, "open")
+        await wait_for(lambda: self.local.changes == ["t4:MDA1", "open"])
+        await self.local.push("opening")
+        await wait_for(lambda: hub.state_for(12345) == "opening")
+        await self.local.push("open")
+        await wait_for(lambda: hub.position_estimate_for(12345) == "fully_open")
+
+    async def test_calibration_over_live_fake_session(self):
+        self.local.t4_mask = "22"
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        hub.hass.async_create_task.side_effect = lambda coro, name: asyncio.create_task(coro)
+        self.start(hub)
+        await wait_for(lambda: hub.calibration_ready_for(door))
+        await hub.async_start_calibration(door)
+        task = hub._calibration_tasks[12345]
+        await wait_for(lambda: self.local.changes == ["open"])
+        await self.local.push("opening")
+        await self.local.push("open")
+        await wait_for(lambda: self.local.changes == ["open", "close"])
+        await self.local.push("closing")
+        await self.local.push("closed")
+        await wait_for(lambda: self.local.changes == ["open", "close", "t4:MDA1"])
+        await self.local.push("opening")
+        await self.local.push("open")
+        await asyncio.wait_for(task, 2)
+        self.assertEqual(hub.calibration_status_for(12345), "completed")
+        self.assertGreater(hub.calibration_time_for(12345, "full_open"), 0)
+        self.assertGreater(hub.calibration_time_for(12345, "partial_open_1"), 0)
+
     async def test_obstruction_values_are_routed_only_to_matching_devices(self):
         first = make_door(self.local)
         second = {**first, "automation_id": 12346, "device_id": "2"}

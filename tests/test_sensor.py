@@ -52,10 +52,10 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
     async def test_diagnostics_are_created_once_per_controllable_accessory(self):
         hub = MagicMock()
         hub.doors = [
-            {"mac": "A", "creds": {"user": "u"}},
-            {"mac": "A", "creds": {"user": "u"}},
-            {"mac": "B", "creds": {"user": "u"}},
-            {"mac": "C", "creds": None},
+            {"mac": "A", "automation_id": 1, "creds": {"user": "u"}},
+            {"mac": "A", "automation_id": 1, "creds": {"user": "u"}},
+            {"mac": "B", "automation_id": 2, "creds": {"user": "u"}},
+            {"mac": "C", "automation_id": 3, "creds": None},
         ]
         hass = MagicMock()
         hass.data = {const.DOMAIN: {"entry": hub}}
@@ -68,7 +68,7 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             set(real_hub.diagnostics_for("A")) - {"last_status_received"},
         )
         for mac in ("A", "B"):
-            entities = [entity for entity in added if entity._mac == mac]
+            entities = [entity for entity in added if getattr(entity, "_mac", None) == mac]
             self.assertEqual(len(entities), 1 + len(sensor.DIAGNOSTIC_KEYS))
             self.assertEqual(
                 {entity._attr_unique_id for entity in entities},
@@ -78,11 +78,11 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
                 entity._attr_device_info["identifiers"] == {(const.DOMAIN, mac)}
                 for entity in entities
             ))
-        self.assertFalse(any(entity._mac == "C" for entity in added))
+        self.assertFalse(any(getattr(entity, "_mac", None) == "C" for entity in added))
 
     async def test_obsolete_status_sensor_is_removed_from_registry(self):
         hub = MagicMock()
-        hub.doors = [{"mac": "A", "creds": {"user": "u"}}]
+        hub.doors = [{"mac": "A", "automation_id": 1, "creds": {"user": "u"}}]
         hass = MagicMock()
         hass.data = {const.DOMAIN: {"entry": hub}}
         registry = MagicMock()

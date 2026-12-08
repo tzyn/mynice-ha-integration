@@ -99,6 +99,63 @@ The **Obstruction** sensor shows the obstruction flag reported by the controller
 It is unknown until a valid value is received and unavailable while disconnected.
 It does not identify the cause and is not a replacement for the gate's safety system.
 
+### Estimated gate state
+
+The read-only **Estimated gate state** sensor shows partially opened or fully
+opened. It stays unknown until Home Assistant sends an open or partial-open
+command and subsequently observes the gate opening and reaching an open status.
+A stopped status, stop or close commands, an obstruction, a disconnect, a restart,
+or a new movement not initiated by Home Assistant make the estimate unknown.
+Movements started by a remote or
+the app cannot be reliably classified. A partial-opening status does not identify
+which of the three partial-opening commands was used.
+
+The optional **Minimum full opening time** configuration control sets the minimum
+number of seconds between the reported opening and open states for a full-open
+estimate. It defaults to 0 (disabled) and is saved across restarts. If the gate
+reports open sooner, the estimate stays unknown; it is not upgraded later by a
+timer. This setting does not move or program the gate.
+
+The value depends on commands and reported states, not a measured position. Missed
+events, unreported obstructions, or external commands may make it inaccurate. It
+is informational and must not be used to guarantee the gate's position or safety.
+
+#### Automatic calibration
+
+**Warning: calibration moves the gate automatically.** Keep it in view and its
+path clear for the entire sequence. Close the gate first and wait for a valid
+non-obstructed status. Select partial open 1, 2, 3 or all supported commands in
+**Partial opening for calibration**, then press **Calibrate gate states**. This selection
+also determines which partial commands can produce a partial-open estimate.
+Automatic calibration is available only for device ID `1`, because the existing
+normal open/close commands target that device.
+
+The sequence opens fully, closes, then runs each selected partial opening from
+closed, closing again between partial openings. It leaves the gate at the final
+partial position. A stopped state, obstruction, disconnect, another movement
+command, unexpected state or timeout aborts the sequence; no further automatic
+commands are sent. Check **Calibration status** and its error attribute for the
+result. On interruption the gate may still be moving; watch it and use the normal
+stop control if needed.
+
+Read-only diagnostic sensors show the observed full and partial opening times.
+They are unknown until a valid observation is available and are saved across
+restarts. An opening commanded through Home Assistant also records the time for
+that specific full or partial command, provided the gate was reported closed
+before the command and then reports opening followed by open without interruption.
+This does not move the gate beyond the command requested. A new valid observation
+replaces that command's previous time without changing the others, regardless of
+the partial-opening selection. Remote and app movements cannot be attributed
+reliably and are not recorded. An explicitly reported obstruction, a stop,
+disconnect, another movement command or unexpected movement discards the
+observation. Obstruction reporting may be unavailable, so an unreported obstruction
+cannot be excluded.
+
+Only a completely successful automatic run replaces all previous saved times;
+measurements for unselected commands become unknown. These are elapsed times
+between reported movement and open states, not position measurements, and do not
+change the separately configured minimum time.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

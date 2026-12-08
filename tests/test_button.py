@@ -27,7 +27,8 @@ class ReconnectButtonTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([entity._attr_unique_id for entity in added],
                          ["mynice_A_reconnect", "mynice_B_reconnect",
-                          "mynice_1_execute_command", "mynice_2_execute_command"])
+                          "mynice_1_execute_command", "mynice_2_execute_command",
+                          "mynice_1_calibrate", "mynice_2_calibrate"])
         self.assertEqual(added[0]._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
         self.assertEqual(added[0]._attr_entity_category, "diagnostic")
 
@@ -72,8 +73,8 @@ class ReconnectButtonTests(unittest.IsolatedAsyncioTestCase):
         await select.async_setup_entry(
             hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
         )
-        self.assertEqual(len(added), 1)
-        entity = added[0]
+        self.assertEqual(len(added), 2)
+        entity = next(entity for entity in added if isinstance(entity, select.NiceCommandSelect))
         self.assertEqual(entity._attr_unique_id, "mynice_42_command")
         self.assertEqual(entity._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
         self.assertEqual(entity.options, ["open", "close", "stop"])
