@@ -19,6 +19,7 @@ _STUBS = (
     "homeassistant",
     "homeassistant.components",
     "homeassistant.components.cover",
+    "homeassistant.components.sensor",
     "homeassistant.config_entries",
     "homeassistant.const",
     "homeassistant.core",
@@ -27,6 +28,7 @@ _STUBS = (
     "homeassistant.helpers.device_registry",
     "homeassistant.helpers.dispatcher",
     "homeassistant.helpers.entity_platform",
+    "homeassistant.helpers.entity",
 )
 
 dispatch = MagicMock(name="async_dispatcher_send")
@@ -45,6 +47,10 @@ def _install_stubs() -> None:
     mods["homeassistant.components.cover"].CoverEntityFeature = type(
         "CoverEntityFeature", (), {"OPEN": 1, "CLOSE": 2, "STOP": 4}
     )
+    mods["homeassistant.components.sensor"].SensorEntity = type("SensorEntity", (), {})
+    mods["homeassistant.components.sensor"].SensorDeviceClass = type(
+        "SensorDeviceClass", (), {"ENUM": "enum"}
+    )
     mods["homeassistant.config_entries"].ConfigEntry = MagicMock()
     mods["homeassistant.const"].Platform = MagicMock()
     mods["homeassistant.core"].HomeAssistant = MagicMock()
@@ -54,6 +60,9 @@ def _install_stubs() -> None:
     mods["homeassistant.helpers.dispatcher"].async_dispatcher_send = dispatch
     mods["homeassistant.helpers.dispatcher"].async_dispatcher_connect = MagicMock()
     mods["homeassistant.helpers.entity_platform"].AddEntitiesCallback = MagicMock()
+    mods["homeassistant.helpers.entity"].EntityCategory = type(
+        "EntityCategory", (), {"DIAGNOSTIC": "diagnostic"}
+    )
     for name, mod in mods.items():
         sys.modules.setdefault(name, mod)
 
@@ -78,3 +87,4 @@ const = _load("const")
 api = _load("api")
 coordinator = _load("coordinator")
 cover = _load("cover")
+sensor = _load("sensor")

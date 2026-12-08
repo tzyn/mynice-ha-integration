@@ -18,7 +18,7 @@ CONF_YIELD_RESET = "yield_reset"
 DEFAULT_YIELD_INITIAL = 60
 DEFAULT_YIELD_MAX = 300
 DEFAULT_YIELD_RESET = 600  # a session that lasted this long clears the takeover count
-PLATFORMS = [Platform.COVER]
+PLATFORMS = [Platform.COVER, Platform.SENSOR]
 
 # --- Cloud REST (OAuth2) ---------------------------------------------------- #
 BASE_URL = "https://integration.niceappdomain.com/myNiceCloud/"
@@ -56,6 +56,7 @@ SETTLED_STATES = {STATE_OPEN, STATE_CLOSED, STATE_STOPPED}
 # Dispatcher signals to cover entities (formatted with the automation id).
 SIGNAL_STATE = f"{DOMAIN}_state_{{}}"
 SIGNAL_AVAILABLE = f"{DOMAIN}_avail_{{}}"
+SIGNAL_CONNECTION = f"{DOMAIN}_connection_{{}}"
 
 # Timings.
 KEEPALIVE_INTERVAL = 15.0  # seconds; module drops sessions idle for ~30 s (measured)

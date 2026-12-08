@@ -47,6 +47,9 @@ fallback. State and movement arrive as push events, normally within a second.
 - A reconnect falls back from local to cloud at once. While on the cloud path, the local
   module is probed again every 5 minutes.
 - Local control is used only when the account has a single controllable module.
+- Each device has a diagnostic **Connection** sensor showing `local`, `cloud`, or
+  `disconnected`. Commands are logged at INFO level with their chosen route; they
+  indicate an attempt to send, not confirmation that the gate moved.
 
 ### Session conflicts with the MyNice app
 

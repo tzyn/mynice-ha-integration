@@ -31,6 +31,18 @@
       "reauth_successful": "Re-authentication was successful."
     }
   },
+  "entity": {
+    "sensor": {
+      "connection": {
+        "name": "Connection",
+        "state": {
+          "local": "Local",
+          "cloud": "Cloud",
+          "disconnected": "Disconnected"
+        }
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {

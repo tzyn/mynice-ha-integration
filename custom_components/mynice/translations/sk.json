@@ -31,6 +31,18 @@
       "reauth_successful": "Prihlásenie bolo úspešné."
     }
   },
+  "entity": {
+    "sensor": {
+      "connection": {
+        "name": "Pripojenie",
+        "state": {
+          "local": "Lokálne",
+          "cloud": "Cloud",
+          "disconnected": "Odpojené"
+        }
+      }
+    }
+  },
   "options": {
     "step": {
       "init": {

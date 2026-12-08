@@ -51,6 +51,7 @@ from .const import (
     RECONNECT_BACKOFF_MAX,
     CONNECT_REPLY_TIMEOUT,
     SIGNAL_AVAILABLE,
+    SIGNAL_CONNECTION,
     SIGNAL_STATE,
     STATUS_REPLY_TIMEOUT,
 )
@@ -99,6 +100,7 @@ class NiceHub:
         self._task: asyncio.Task | None = None
         self._client = NhkClient()
         self.mode: str | None = None  # MODE_LOCAL / MODE_CLOUD while connected
+        self._connecting_mode: str | None = None
         self._last_mode: str | None = None  # last path that connected (log noise control)
         self._states: dict[int, str] = {}  # automation_id -> last DoorStatus
         self._available: dict[int, bool] = {}  # automation_id -> session up?
@@ -156,12 +158,25 @@ class NiceHub:
     def available_for(self, automation_id: int) -> bool:
         return self._available.get(automation_id, False)
 
+    def connection_for(self, mac: str) -> str:
+        """Return the active route for an accessory, or disconnected."""
+        if self.mode and any(
+            self.available_for(automation_id)
+            for automation_id in self._route.get(mac, {}).values()
+        ):
+            return self.mode
+        return "disconnected"
+
     # --- commands ---------------------------------------------------------- #
     async def async_door_action(self, door: dict, action: str) -> None:
         """Send open/close/stop for a door over the live socket."""
         mac = door.get("mac")
         if not self._client.connected or not self._client.has_session(mac):
             raise NiceApiError(f"device {mac} is not connected")
+        _LOGGER.info(
+            "Nice: sending %s command to %s via %s",
+            action, mac, self.mode or self._connecting_mode,
+        )
         await self._client.send_change(mac, action)
 
     # --- internals --------------------------------------------------------- #
@@ -171,6 +186,7 @@ class NiceHub:
             async_dispatcher_send(
                 self.hass, SIGNAL_AVAILABLE.format(automation_id), available
             )
+        async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
 
     def _publish(self, mac: str, statuses: dict[str, str]) -> None:
         route = self._route.get(mac, {})
@@ -317,11 +333,15 @@ class NiceHub:
         errors: list[Exception] = []
         targets = self._targets()
         for index, (mode, host, port) in enumerate(targets):
+            self._connecting_mode = mode
             try:
                 await self._connect_target(mode, host, port)
             except asyncio.CancelledError:
                 raise
             except (NiceApiError, asyncio.TimeoutError, OSError) as err:
+                self._connecting_mode = None
+                for mac in self._route:
+                    self._set_available(mac, False)
                 await self._client.close()
                 errors.append(err)
                 if index + 1 < len(targets):
@@ -343,6 +363,9 @@ class NiceHub:
             if self._last_mode != mode:
                 _LOGGER.info("Nice: connected via %s path (%s)", mode, host)
             self.mode = self._last_mode = mode
+            self._connecting_mode = None
+            for mac in self._route:
+                async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
             await self._session_loop(mode)
             return
         # Every target failed: surface a session error in preference, since it
@@ -415,6 +438,7 @@ class NiceHub:
                 )
             finally:
                 self.mode = None
+                self._connecting_mode = None
                 for mac in self._route:
                     self._set_available(mac, False)
                 await self._client.close()
