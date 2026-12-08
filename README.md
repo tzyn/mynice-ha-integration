@@ -95,6 +95,10 @@ T4 commands have not been tested with your device. Availability in the dropdown
 does not guarantee that the controller supports a command as expected. Test only
 when the gate is visible and its path is clear.
 
+The **Obstruction** sensor shows the obstruction flag reported by the controller.
+It is unknown until a valid value is received and unavailable while disconnected.
+It does not identify the cause and is not a replacement for the gate's safety system.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

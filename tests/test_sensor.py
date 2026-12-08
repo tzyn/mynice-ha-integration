@@ -9,10 +9,46 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _loader import COMPONENT, const, coordinator, sensor  # noqa: E402
+from _loader import COMPONENT, binary_sensor, const, coordinator, sensor  # noqa: E402
 
 
 class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_obstruction_sensor_setup_state_and_signals(self):
+        hub = MagicMock()
+        door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
+        hub.doors = [door, door, {"mac": "B", "automation_id": 2, "creds": None}]
+        hub.obstruction_for.return_value = None
+        hub.available_for.return_value = True
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        added = []
+        await binary_sensor.async_setup_entry(
+            hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
+        )
+        self.assertEqual(len(added), 1)
+        entity = added[0]
+        self.assertEqual(entity._attr_unique_id, "mynice_1_obstruction")
+        self.assertEqual(entity._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
+        self.assertEqual(entity._attr_device_class, "problem")
+        self.assertIsNone(entity.is_on)
+        self.assertTrue(entity.available)
+        entity.hass = hass
+        entity.async_on_remove = MagicMock()
+        entity.async_write_ha_state = MagicMock()
+        with patch.object(binary_sensor, "async_dispatcher_connect") as connect:
+            await entity.async_added_to_hass()
+            self.assertEqual(
+                [call.args[1] for call in connect.call_args_list],
+                [const.SIGNAL_OBSTRUCTION.format(1), const.SIGNAL_AVAILABLE.format(1)],
+            )
+            hub.obstruction_for.return_value = True
+            connect.call_args_list[0].args[2]()
+            self.assertTrue(entity.is_on)
+            hub.available_for.return_value = False
+            connect.call_args_list[1].args[2](False)
+            self.assertFalse(entity.available)
+            self.assertEqual(entity.async_write_ha_state.call_count, 2)
+
     async def test_diagnostics_are_created_once_per_controllable_accessory(self):
         hub = MagicMock()
         hub.doors = [

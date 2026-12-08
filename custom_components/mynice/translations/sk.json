@@ -32,6 +32,9 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "obstruction": {"name": "Prekážka"}
+    },
     "button": {
       "reconnect": {"name": "Znovu pripojiť"},
       "execute_command": {"name": "Vykonať príkaz"}

@@ -18,6 +18,7 @@ PACKAGE = "mynice_under_test"
 _STUBS = (
     "homeassistant",
     "homeassistant.components",
+    "homeassistant.components.binary_sensor",
     "homeassistant.components.button",
     "homeassistant.components.cover",
     "homeassistant.components.select",
@@ -43,6 +44,12 @@ class HomeAssistantError(Exception):
 
 def _install_stubs() -> None:
     mods = {name: ModuleType(name) for name in _STUBS}
+    mods["homeassistant.components.binary_sensor"].BinarySensorEntity = type(
+        "BinarySensorEntity", (), {}
+    )
+    mods["homeassistant.components.binary_sensor"].BinarySensorDeviceClass = type(
+        "BinarySensorDeviceClass", (), {"PROBLEM": "problem"}
+    )
     mods["homeassistant.components.button"].ButtonEntity = type("ButtonEntity", (), {})
     mods["homeassistant.components.cover"].CoverEntity = type("CoverEntity", (), {})
     mods["homeassistant.components.cover"].CoverDeviceClass = type(
@@ -100,3 +107,4 @@ cover = _load("cover")
 sensor = _load("sensor")
 button = _load("button")
 select = _load("select")
+binary_sensor = _load("binary_sensor")

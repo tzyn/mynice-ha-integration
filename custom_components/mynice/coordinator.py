@@ -34,6 +34,7 @@ from .api import (
     NiceCloud,
     NiceSessionError,
     parse_door_statuses,
+    parse_obstructions,
     parse_t4_allowed,
     parse_error,
     raise_for_session_error,
@@ -56,6 +57,7 @@ from .const import (
     SIGNAL_AVAILABLE,
     SIGNAL_CONNECTION,
     SIGNAL_COMMAND,
+    SIGNAL_OBSTRUCTION,
     SIGNAL_STATE,
     SIGNAL_T4,
     STATUS_REPLY_TIMEOUT,
@@ -132,6 +134,7 @@ class NiceHub:
         self._connecting_mode: str | None = None
         self._last_mode: str | None = None  # last path that connected (log noise control)
         self._states: dict[int, str] = {}  # automation_id -> last DoorStatus
+        self._obstructions: dict[int, bool | None] = {}
         self._available: dict[int, bool] = {}  # automation_id -> session up?
         self._t4_allowed: dict[str, dict[str, int]] = {}
         self._selected_commands: dict[int, str] = {}
@@ -219,6 +222,9 @@ class NiceHub:
     # --- state access for entities ---------------------------------------- #
     def state_for(self, automation_id: int) -> str | None:
         return self._states.get(automation_id)
+
+    def obstruction_for(self, automation_id: int) -> bool | None:
+        return self._obstructions.get(automation_id)
 
     def available_for(self, automation_id: int) -> bool:
         return self._available.get(automation_id, False)
@@ -341,10 +347,21 @@ class NiceHub:
     def _set_available(self, mac: str, available: bool) -> None:
         for automation_id in self._route.get(mac, {}).values():
             self._available[automation_id] = available
+            if not available:
+                self._obstructions.pop(automation_id, None)
             async_dispatcher_send(
                 self.hass, SIGNAL_AVAILABLE.format(automation_id), available
             )
         async_dispatcher_send(self.hass, SIGNAL_CONNECTION.format(mac))
+
+    def _publish_obstructions(self, mac: str, values: dict[str, bool | None]) -> None:
+        route = self._route.get(mac, {})
+        for device_id, value in values.items():
+            automation_id = route.get(device_id)
+            if automation_id is None or self.obstruction_for(automation_id) == value:
+                continue
+            self._obstructions[automation_id] = value
+            async_dispatcher_send(self.hass, SIGNAL_OBSTRUCTION.format(automation_id))
 
     def _publish(self, mac: str, statuses: dict[str, str]) -> None:
         self.last_status[mac] = datetime.now(timezone.utc)
@@ -439,6 +456,8 @@ class NiceHub:
                 continue
             raise_for_session_error(frame, f"{mode} path")
             mac = client.route(frame)
+            if mac:
+                self._publish_obstructions(mac, parse_obstructions(frame))
             statuses = parse_door_statuses(frame) if mac else {}
             if mac and statuses:
                 self._publish(mac, statuses)
@@ -467,6 +486,7 @@ class NiceHub:
                     )
                 mac = client.route(frame)
                 if mac:
+                    self._publish_obstructions(mac, parse_obstructions(frame))
                     if re.search(r'<Response\b[^>]*\btype=["\']INFO["\']', frame):
                         pending_info.pop(mac, None)
                         try:

@@ -32,6 +32,9 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "obstruction": {"name": "Obstruction"}
+    },
     "button": {
       "reconnect": {"name": "Reconnect"},
       "execute_command": {"name": "Execute command"}
