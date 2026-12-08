@@ -48,8 +48,9 @@ fallback. State and movement arrive as push events, normally within a second.
   module is probed again every 5 minutes.
 - Local control is used only when the account has a single controllable module.
 - Each device has a diagnostic **Connection** sensor showing `local`, `cloud`, or
-  `disconnected`. Commands are logged at INFO level with their chosen route; they
-  indicate an attempt to send, not confirmation that the gate moved.
+  `disconnected`. To see command routes in the Home Assistant log, set
+  `custom_components.mynice` to `info` or `debug` in the logger configuration.
+  Command log entries indicate an attempt to send, not confirmation that the gate moved.
 
 ### Session conflicts with the MyNice app
 

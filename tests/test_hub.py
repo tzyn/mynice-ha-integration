@@ -153,6 +153,16 @@ class BackoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.hub.available_for(1))
         self.hub._client.close.assert_awaited()
 
+    async def test_connection_status_is_per_accessory(self):
+        other = {**self.door, "automation_id": 2, "mac": "other"}
+        hub = make_hub([self.door, other])
+        hub.mode = "cloud"
+        hub._set_available("M", True)
+        self.assertEqual(hub.connection_for("M"), "cloud")
+        self.assertEqual(hub.connection_for("other"), "disconnected")
+        hub._set_available("M", False)
+        self.assertEqual(hub.connection_for("M"), "disconnected")
+
     async def test_wait_between_retries_can_be_cancelled(self):
         self.hub._connect_and_run = AsyncMock(side_effect=api.NiceApiError("x"))
         with patch.object(coordinator.asyncio, "sleep", side_effect=asyncio.CancelledError):
@@ -272,24 +282,30 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
     async def test_connection_status_and_cloud_command_after_local_fallback(self):
         door = make_door(self.cloud_mod)
         hub = make_hub([door], host="127.0.0.1")
+        transitions = []
+
+        def capture(_hass, signal, *args):
+            if signal == const.SIGNAL_CONNECTION.format(door["mac"]):
+                transitions.append(hub.connection_for(door["mac"]))
+
         self.assertEqual(hub.connection_for(door["mac"]), "disconnected")
-        with patch.object(coordinator, "LOCAL_PORT", 1):
+        with patch.object(coordinator, "LOCAL_PORT", 1), patch.object(
+            coordinator, "async_dispatcher_send", side_effect=capture
+        ):
             self.start(hub)
             with self.assertLogs(LOGGER, "WARNING"):
                 await wait_for(lambda: hub.connection_for(door["mac"]) == "cloud")
-        with self.assertLogs(LOGGER, "INFO") as logs:
-            await hub.async_door_action(door, "close")
-        await wait_for(lambda: self.cloud_mod.changes == ["close"])
+            with self.assertLogs(LOGGER, "INFO") as logs:
+                await hub.async_door_action(door, "close")
+            await wait_for(lambda: self.cloud_mod.changes == ["close"])
+            self.tasks[0].cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await self.tasks[0]
         self.assertTrue(any("close command" in message and "via cloud" in message
                             for message in logs.output))
-        self.tasks[0].cancel()
-        with self.assertRaises(asyncio.CancelledError):
-            await self.tasks[0]
         self.assertEqual(hub.connection_for(door["mac"]), "disconnected")
-        self.assertIn(
-            unittest.mock.call(hub.hass, const.SIGNAL_CONNECTION.format(door["mac"])),
-            dispatch.call_args_list,
-        )
+        self.assertIn("cloud", transitions)
+        self.assertEqual(transitions[-1], "disconnected")
 
     async def test_falls_back_to_cloud_when_the_module_is_unreachable(self):
         hub = make_hub([make_door(self.cloud_mod)], host="127.0.0.1")
