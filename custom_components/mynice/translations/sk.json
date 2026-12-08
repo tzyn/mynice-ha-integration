@@ -40,7 +40,41 @@
           "cloud": "Cloud",
           "disconnected": "Odpojené"
         }
-      }
+      },
+      "local_ip": {"name": "Lokálna IP adresa"},
+      "local_control": {
+        "name": "Lokálne ovládanie",
+        "state": {
+          "enabled": "Zapnuté",
+          "multiple_accessories": "Vypnuté: viacero zariadení",
+          "not_configured": "Nenastavené"
+        }
+      },
+      "connected_since": {"name": "Pripojené od"},
+      "session_duration_seconds": {"name": "Trvanie relácie"},
+      "last_status_received": {"name": "Posledný prijatý stav"},
+      "last_disconnect_at": {"name": "Posledné odpojenie"},
+      "last_disconnect_reason": {"name": "Dôvod posledného odpojenia"},
+      "suspected_app_takeovers": {"name": "Predpokladané prevzatia aplikáciou"},
+      "next_reconnect": {"name": "Ďalšie pripojenie"},
+      "retry_delay_seconds": {"name": "Čakanie na pripojenie"},
+      "last_local_attempt": {"name": "Posledný lokálny pokus"},
+      "last_local_result": {
+        "name": "Výsledok posledného lokálneho pokusu",
+        "state": {
+          "in_progress": "Prebieha",
+          "connected": "Pripojené",
+          "failed": "Neúspešný"
+        }
+      },
+      "last_local_failure_at": {"name": "Čas posledného lokálneho zlyhania"},
+      "last_local_failure": {"name": "Dôvod posledného lokálneho zlyhania"},
+      "consecutive_local_failures": {"name": "Lokálne zlyhania za sebou"},
+      "next_local_retry": {"name": "Ďalší lokálny pokus"},
+      "last_cloud_api_success": {"name": "Posledná úspešná požiadavka na cloudové API"},
+      "last_cloud_api_error_at": {"name": "Čas poslednej chyby cloudového API"},
+      "last_cloud_api_error": {"name": "Posledná chyba cloudového API"},
+      "cloud_token_expires": {"name": "Platnosť cloudového tokenu"}
     }
   },
   "options": {

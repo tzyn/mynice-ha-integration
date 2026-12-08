@@ -4,15 +4,16 @@ from __future__ import annotations
 import sys
 import unittest
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _loader import const, sensor  # noqa: E402
+from _loader import COMPONENT, const, coordinator, sensor  # noqa: E402
 
 
 class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
-    async def test_one_sensor_per_controllable_accessory(self):
+    async def test_diagnostics_are_created_once_per_controllable_accessory(self):
         hub = MagicMock()
         hub.doors = [
             {"mac": "A", "creds": {"user": "u"}},
@@ -25,9 +26,20 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         entry = MagicMock(entry_id="entry")
         added = []
         await sensor.async_setup_entry(hass, entry, lambda entities: added.extend(entities))
-        self.assertEqual([entity._attr_unique_id for entity in added],
-                         ["mynice_A_connection", "mynice_B_connection"])
-        self.assertEqual(added[0]._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
+        real_hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [])
+        self.assertEqual(set(sensor.DIAGNOSTIC_KEYS), set(real_hub.diagnostics_for("A")))
+        for mac in ("A", "B"):
+            entities = [entity for entity in added if entity._mac == mac]
+            self.assertEqual(len(entities), 1 + len(sensor.DIAGNOSTIC_KEYS))
+            self.assertEqual(
+                {entity._attr_unique_id for entity in entities},
+                {f"mynice_{mac}_{key}" for key in ("connection", *sensor.DIAGNOSTIC_KEYS)},
+            )
+            self.assertTrue(all(
+                entity._attr_device_info["identifiers"] == {(const.DOMAIN, mac)}
+                for entity in entities
+            ))
+        self.assertFalse(any(entity._mac == "C" for entity in added))
 
     async def test_sensor_reads_status_and_subscribes_to_updates(self):
         hub = MagicMock()
@@ -49,3 +61,40 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             connect.call_args.args[2]()
             entity.async_write_ha_state.assert_called_once()
             self.assertEqual(entity.native_value, "local")
+
+    async def test_diagnostic_entities_publish_typed_values_and_updates(self):
+        hub = MagicMock()
+        timestamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        hub.diagnostics_for.return_value = {
+            "last_status_received": timestamp,
+            "session_duration_seconds": 30,
+            "last_local_result": None,
+        }
+        status = sensor.NiceDiagnosticSensor(hub, "A", "last_status_received")
+        duration = sensor.NiceDiagnosticSensor(hub, "A", "session_duration_seconds")
+        result = sensor.NiceDiagnosticSensor(hub, "A", "last_local_result")
+        self.assertEqual(status.native_value, timestamp)
+        self.assertEqual(status._attr_device_class, "timestamp")
+        self.assertEqual(duration.native_value, 30)
+        self.assertEqual(duration._attr_native_unit_of_measurement, "s")
+        self.assertIsNone(result.native_value)
+        status.hass = MagicMock()
+        status.async_on_remove = MagicMock()
+        status.async_write_ha_state = MagicMock()
+        with patch.object(sensor, "async_dispatcher_connect") as connect:
+            await status.async_added_to_hass()
+            self.assertEqual(connect.call_args.args[1], const.SIGNAL_CONNECTION.format("A"))
+            hub.diagnostics_for.return_value["last_status_received"] = None
+            connect.call_args.args[2]()
+            status.async_write_ha_state.assert_called_once()
+            self.assertIsNone(status.native_value)
+
+    def test_all_diagnostics_have_translations(self):
+        for path in (COMPONENT / "strings.json", COMPONENT / "translations/en.json",
+                     COMPONENT / "translations/sk.json"):
+            translations = json.loads(path.read_text())["entity"]["sensor"]
+            for key in sensor.DIAGNOSTIC_KEYS:
+                self.assertIn("name", translations[key])
+                if key in sensor.ENUM_OPTIONS:
+                    self.assertEqual(set(translations[key]["state"]),
+                                     set(sensor.ENUM_OPTIONS[key]))

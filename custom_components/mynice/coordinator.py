@@ -203,7 +203,7 @@ class NiceHub:
             return self.mode
         return "disconnected"
 
-    def diagnostics_for(self, mac: str) -> dict:
+    def diagnostics_for(self, mac: str) -> dict[str, datetime | str | int | float | None]:
         """Return current and historical diagnostics for an accessory."""
         cloud = self.cloud
         token = cloud.token if cloud is not None else None

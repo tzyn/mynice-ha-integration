@@ -5,6 +5,7 @@ from datetime import datetime
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import UnitOfTime
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -14,32 +15,76 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN, SIGNAL_CONNECTION
 from .coordinator import NiceHub
 
+DIAGNOSTIC_KEYS = (
+    "local_ip",
+    "local_control",
+    "connected_since",
+    "session_duration_seconds",
+    "last_status_received",
+    "last_disconnect_at",
+    "last_disconnect_reason",
+    "suspected_app_takeovers",
+    "next_reconnect",
+    "retry_delay_seconds",
+    "last_local_attempt",
+    "last_local_result",
+    "last_local_failure_at",
+    "last_local_failure",
+    "consecutive_local_failures",
+    "next_local_retry",
+    "last_cloud_api_success",
+    "last_cloud_api_error_at",
+    "last_cloud_api_error",
+    "cloud_token_expires",
+)
+TIMESTAMP_KEYS = frozenset({
+    "connected_since",
+    "last_status_received",
+    "last_disconnect_at",
+    "next_reconnect",
+    "last_local_attempt",
+    "last_local_failure_at",
+    "next_local_retry",
+    "last_cloud_api_success",
+    "last_cloud_api_error_at",
+    "cloud_token_expires",
+})
+DURATION_KEYS = frozenset({"session_duration_seconds", "retry_delay_seconds"})
+ENUM_OPTIONS = {
+    "local_control": ["enabled", "multiple_accessories", "not_configured"],
+    "last_local_result": ["in_progress", "connected", "failed"],
+}
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up one connection sensor per controllable accessory."""
+    """Set up connection and diagnostic sensors for each accessory."""
     hub: NiceHub = hass.data[DOMAIN][entry.entry_id]
     doors = {door["mac"]: door for door in hub.doors if door.get("mac") and door.get("creds")}
-    async_add_entities(NiceConnectionSensor(hub, mac) for mac in doors)
+    async_add_entities(
+        entity
+        for mac in doors
+        for entity in (
+            NiceConnectionSensor(hub, mac),
+            *(NiceDiagnosticSensor(hub, mac, key) for key in DIAGNOSTIC_KEYS),
+        )
+    )
 
 
-class NiceConnectionSensor(SensorEntity):
-    """Show the currently active connection route for an accessory."""
+class NiceConnectionEntity(SensorEntity):
+    """A diagnostic entity associated with a Nice accessory."""
 
     _attr_has_entity_name = True
-    _attr_translation_key = "connection"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
-    _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["local", "cloud", "disconnected"]
     _attr_should_poll = False
 
-    def __init__(self, hub: NiceHub, mac: str) -> None:
+    def __init__(self, hub: NiceHub, mac: str, key: str) -> None:
         self._hub = hub
         self._mac = mac
-        self._attr_unique_id = f"{DOMAIN}_{mac}_connection"
+        self._attr_unique_id = f"{DOMAIN}_{mac}_{key}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, mac)})
 
     async def async_added_to_hass(self) -> None:
@@ -54,6 +99,17 @@ class NiceConnectionSensor(SensorEntity):
     def _handle_connection(self) -> None:
         self.async_write_ha_state()
 
+
+class NiceConnectionSensor(NiceConnectionEntity):
+    """Show the currently active connection route for an accessory."""
+
+    _attr_translation_key = "connection"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["local", "cloud", "disconnected"]
+
+    def __init__(self, hub: NiceHub, mac: str) -> None:
+        super().__init__(hub, mac, "connection")
+
     @property
     def native_value(self) -> str:
         return self._hub.connection_for(self._mac)
@@ -64,3 +120,24 @@ class NiceConnectionSensor(SensorEntity):
             key: value.isoformat() if isinstance(value, datetime) else value
             for key, value in self._hub.diagnostics_for(self._mac).items()
         }
+
+
+class NiceDiagnosticSensor(NiceConnectionEntity):
+    """Expose one diagnostic value in the device overview."""
+
+    def __init__(self, hub: NiceHub, mac: str, key: str) -> None:
+        super().__init__(hub, mac, key)
+        self._key = key
+        self._attr_translation_key = key
+        if key in TIMESTAMP_KEYS:
+            self._attr_device_class = SensorDeviceClass.TIMESTAMP
+        elif key in DURATION_KEYS:
+            self._attr_device_class = SensorDeviceClass.DURATION
+            self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
+        elif key in ENUM_OPTIONS:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ENUM_OPTIONS[key]
+
+    @property
+    def native_value(self) -> datetime | str | int | float | None:
+        return self._hub.diagnostics_for(self._mac)[self._key]

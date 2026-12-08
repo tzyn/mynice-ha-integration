@@ -54,11 +54,12 @@ fallback. State and movement arrive as push events, normally within a second.
 
 ### Connection diagnostics
 
-The Connection entity's attributes show the configured local IP and whether local
+The device's Diagnostics section shows the configured local IP and whether local
 control is enabled, the current session's start time and duration, and the last
 status received for that accessory. Session duration updates on status events.
-They also show the last disconnect time and reason, suspected app takeovers, and
-any scheduled reconnect and delay.
+It also shows the last disconnect time and reason, suspected app takeovers, and
+any scheduled reconnect and delay. These values also remain available as attributes
+of the Connection entity.
 
 Local diagnostics include the last attempt and its result, the last failure and
 its time, consecutive local failures, and the next local retry while using the

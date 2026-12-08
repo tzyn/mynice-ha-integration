@@ -49,10 +49,11 @@ def _install_stubs() -> None:
     )
     mods["homeassistant.components.sensor"].SensorEntity = type("SensorEntity", (), {})
     mods["homeassistant.components.sensor"].SensorDeviceClass = type(
-        "SensorDeviceClass", (), {"ENUM": "enum"}
+        "SensorDeviceClass", (), {"ENUM": "enum", "TIMESTAMP": "timestamp", "DURATION": "duration"}
     )
     mods["homeassistant.config_entries"].ConfigEntry = MagicMock()
     mods["homeassistant.const"].Platform = MagicMock()
+    mods["homeassistant.const"].UnitOfTime = type("UnitOfTime", (), {"SECONDS": "s"})
     mods["homeassistant.core"].HomeAssistant = MagicMock()
     mods["homeassistant.core"].callback = lambda function: function
     mods["homeassistant.exceptions"].HomeAssistantError = HomeAssistantError

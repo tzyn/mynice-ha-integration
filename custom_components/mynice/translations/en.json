@@ -40,7 +40,41 @@
           "cloud": "Cloud",
           "disconnected": "Disconnected"
         }
-      }
+      },
+      "local_ip": {"name": "Local IP address"},
+      "local_control": {
+        "name": "Local control",
+        "state": {
+          "enabled": "Enabled",
+          "multiple_accessories": "Disabled: multiple accessories",
+          "not_configured": "Not configured"
+        }
+      },
+      "connected_since": {"name": "Connected since"},
+      "session_duration_seconds": {"name": "Session duration"},
+      "last_status_received": {"name": "Last status received"},
+      "last_disconnect_at": {"name": "Last disconnect"},
+      "last_disconnect_reason": {"name": "Last disconnect reason"},
+      "suspected_app_takeovers": {"name": "Suspected app takeovers"},
+      "next_reconnect": {"name": "Next reconnect"},
+      "retry_delay_seconds": {"name": "Reconnect delay"},
+      "last_local_attempt": {"name": "Last local attempt"},
+      "last_local_result": {
+        "name": "Last local attempt result",
+        "state": {
+          "in_progress": "In progress",
+          "connected": "Connected",
+          "failed": "Failed"
+        }
+      },
+      "last_local_failure_at": {"name": "Last local failure time"},
+      "last_local_failure": {"name": "Last local failure reason"},
+      "consecutive_local_failures": {"name": "Consecutive local failures"},
+      "next_local_retry": {"name": "Next local retry"},
+      "last_cloud_api_success": {"name": "Last successful cloud API request"},
+      "last_cloud_api_error_at": {"name": "Last cloud API error time"},
+      "last_cloud_api_error": {"name": "Last cloud API error"},
+      "cloud_token_expires": {"name": "Cloud token expires"}
     }
   },
   "options": {
