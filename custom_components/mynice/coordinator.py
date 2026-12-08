@@ -120,6 +120,7 @@ class NiceHub:
 
         self._stopping = False
         self._task: asyncio.Task | None = None
+        self._lifecycle_lock = asyncio.Lock()
         self._client = NhkClient()
         self.mode: str | None = None  # MODE_LOCAL / MODE_CLOUD while connected
         self._connecting_mode: str | None = None
@@ -178,14 +179,34 @@ class NiceHub:
 
     async def async_stop(self) -> None:
         self._stopping = True
-        if self._task is not None:
-            self._task.cancel()
-            try:
-                await self._task
-            except (asyncio.CancelledError, Exception):  # noqa: BLE001
-                pass
-            self._task = None
-        await self._client.close()
+        async with self._lifecycle_lock:
+            if self._task is not None:
+                self._task.cancel()
+                try:
+                    await self._task
+                except (asyncio.CancelledError, Exception):  # noqa: BLE001
+                    pass
+                self._task = None
+            await self._client.close()
+
+    async def async_reconnect(self) -> None:
+        """Immediately retry the usual connection strategy, including during backoff."""
+        async with self._lifecycle_lock:
+            if self._stopping:
+                raise NiceApiError("integration is stopping")
+            if not self._creds:
+                raise NiceApiError("no accessory credentials available")
+            if self._task is not None:
+                task = self._task
+                task.cancel()
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.result()
+                self._task = None
+            if self._stopping:
+                raise NiceApiError("integration is stopping")
+            _LOGGER.info("Nice: manual reconnect requested; trying the preferred route")
+            await self.async_start()
 
     # --- state access for entities ---------------------------------------- #
     def state_for(self, automation_id: int) -> str | None:

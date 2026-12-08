@@ -73,6 +73,12 @@ counters reset when the integration reloads; token expiry comes from the cached
 token. Suspected app takeovers are inferred from session errors, not confirmed.
 No additional network probes are performed for these diagnostics.
 
+The **Reconnect** button in Diagnostics restarts the shared account connection
+immediately, even during a takeover wait. It tries local first when configured,
+then falls back to the cloud if local fails; it does not force the cloud route.
+Pressing it can interrupt the MyNice app's session. The button starts a connection
+attempt; check the Connection sensor or logs for the result.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

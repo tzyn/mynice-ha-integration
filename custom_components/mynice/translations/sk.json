@@ -32,6 +32,9 @@
     }
   },
   "entity": {
+    "button": {
+      "reconnect": {"name": "Znovu pripojiť"}
+    },
     "sensor": {
       "connection": {
         "name": "Pripojenie",

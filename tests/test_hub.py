@@ -215,6 +215,60 @@ class BackoffTests(unittest.IsolatedAsyncioTestCase):
                 await self.hub._run()
         self.hub._client.close.assert_awaited()
 
+    async def test_manual_reconnect_interrupts_takeover_wait(self):
+        hub = self._takeover_hub()
+        hub.entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name: asyncio.create_task(coro)
+        )
+        with self.assertLogs(LOGGER, "WARNING"):
+            await hub.async_start()
+            await wait_for(lambda: hub.retry_delay == 60)
+        self.assertEqual(hub._takeovers, 1)
+        started = asyncio.Event()
+
+        async def hold_session():
+            started.set()
+            await asyncio.Event().wait()
+
+        hub._connect_and_run = hold_session
+        await asyncio.wait_for(hub.async_reconnect(), timeout=1)
+        await asyncio.wait_for(started.wait(), timeout=1)
+        self.assertIsNone(hub.retry_delay)
+        self.assertIsNone(hub.next_reconnect)
+        self.assertEqual(hub._takeovers, 1)
+        await hub.async_stop()
+
+    async def test_manual_reconnect_rejected_when_stopping_or_without_credentials(self):
+        self.hub._stopping = True
+        with self.assertRaises(api.NiceApiError):
+            await self.hub.async_reconnect()
+        self.hub._stopping = False
+        self.hub._creds = {}
+        with self.assertRaises(api.NiceApiError):
+            await self.hub.async_reconnect()
+
+    async def test_cancelled_reconnect_does_not_start_a_new_session(self):
+        cleanup_started = asyncio.Event()
+        release_cleanup = asyncio.Event()
+
+        async def running_session():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cleanup_started.set()
+                await release_cleanup.wait()
+
+        self.hub._task = asyncio.create_task(running_session())
+        await asyncio.sleep(0)
+        reconnect = asyncio.create_task(self.hub.async_reconnect())
+        await asyncio.wait_for(cleanup_started.wait(), timeout=1)
+        reconnect.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await reconnect
+        self.hub.entry.async_create_background_task.assert_not_called()
+        release_cleanup.set()
+        await self.hub.async_stop()
+
 
 class CredentialAndSilenceTests(unittest.IsolatedAsyncioTestCase):
     """Intents of the former DeviceRecoveryTests, for the current hub."""
@@ -389,6 +443,38 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: hub.state_for(12345) == "closed")
         self.assertEqual(hub.mode, "cloud")
         self.assertEqual(self.local.connects, 0)
+
+    async def test_manual_reconnect_switches_from_cloud_to_recovered_local(self):
+        self.local.always_error = 3
+        self.cloud_mod.mac = self.local.mac
+        hub = make_hub([make_door(self.local)], host="127.0.0.1")
+        hub.entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name: asyncio.create_task(coro)
+        )
+        self.addAsyncCleanup(hub.async_stop)
+        with self.assertLogs(LOGGER, "WARNING"):
+            await hub.async_start()
+            await wait_for(lambda: hub.mode == "cloud")
+        self.local.always_error = None
+        await hub.async_reconnect()
+        await wait_for(lambda: hub.mode == "local")
+        self.assertEqual(self.cloud_mod.connects, 1)
+        self.assertGreaterEqual(self.local.connects, 2)
+
+    async def test_manual_reconnect_falls_back_to_cloud_if_local_fails(self):
+        self.cloud_mod.mac = self.local.mac
+        hub = make_hub([make_door(self.local)], host="127.0.0.1")
+        hub.entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name: asyncio.create_task(coro)
+        )
+        self.addAsyncCleanup(hub.async_stop)
+        await hub.async_start()
+        await wait_for(lambda: hub.mode == "local")
+        self.local.always_error = 3
+        with self.assertLogs(LOGGER, "WARNING"):
+            await hub.async_reconnect()
+            await wait_for(lambda: hub.mode == "cloud")
+        self.assertEqual(self.cloud_mod.connects, 1)
 
     async def test_keepalive_keeps_the_session_alive_past_the_module_idle_timeout(self):
         self.local.idle_timeout = 0.5  # module drops idle sessions (real one: ~30 s)
