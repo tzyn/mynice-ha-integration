@@ -18,6 +18,7 @@ from .coordinator import NiceHub
 
 DIAGNOSTIC_KEYS = (
     "local_ip",
+    "t4_capabilities",
     "local_control",
     "connected_since",
     "session_duration_seconds",
@@ -50,6 +51,7 @@ TIMESTAMP_KEYS = frozenset({
 })
 DURATION_KEYS = frozenset({"session_duration_seconds", "retry_delay_seconds"})
 ENUM_OPTIONS = {
+    "t4_capabilities": ["unknown", "reported"],
     "local_control": ["enabled", "multiple_accessories", "not_configured"],
     "last_local_result": ["in_progress", "connected", "failed"],
 }

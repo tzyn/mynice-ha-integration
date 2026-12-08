@@ -79,6 +79,22 @@ then falls back to the cloud if local fails; it does not force the cloud route.
 Pressing it can interrupt the MyNice app's session. The button starts a connection
 attempt; check the Connection sensor or logs for the result.
 
+### IT4WIFI controls
+
+After connecting, the integration requests device information on the existing
+session. The **Command** dropdown always offers open, close and stop. If the device
+advertises a writable T4 service, its supported routine actions also appear, including
+step-by-step, partial openings, courtesy light and individual leaves where supported.
+Selecting an option does not move the gate: press **Execute command** to send it.
+No command is selected after a reload; a T4 selection is cleared when support is lost.
+If capabilities are absent or invalid, only the normal commands are offered.
+The T4 capabilities diagnostic shows whether a mask was reported or is unknown.
+Existing cover controls are unchanged.
+
+T4 commands have not been tested with your device. Availability in the dropdown
+does not guarantee that the controller supports a command as expected. Test only
+when the gate is visible and its path is clear.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

@@ -20,6 +20,7 @@ _STUBS = (
     "homeassistant.components",
     "homeassistant.components.button",
     "homeassistant.components.cover",
+    "homeassistant.components.select",
     "homeassistant.components.sensor",
     "homeassistant.config_entries",
     "homeassistant.const",
@@ -51,6 +52,7 @@ def _install_stubs() -> None:
         "CoverEntityFeature", (), {"OPEN": 1, "CLOSE": 2, "STOP": 4}
     )
     mods["homeassistant.components.sensor"].SensorEntity = type("SensorEntity", (), {})
+    mods["homeassistant.components.select"].SelectEntity = type("SelectEntity", (), {})
     mods["homeassistant.components.sensor"].SensorDeviceClass = type(
         "SensorDeviceClass", (), {"ENUM": "enum", "TIMESTAMP": "timestamp", "DURATION": "duration"}
     )
@@ -97,3 +99,4 @@ coordinator = _load("coordinator")
 cover = _load("cover")
 sensor = _load("sensor")
 button = _load("button")
+select = _load("select")

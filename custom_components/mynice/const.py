@@ -18,7 +18,7 @@ CONF_YIELD_RESET = "yield_reset"
 DEFAULT_YIELD_INITIAL = 60
 DEFAULT_YIELD_MAX = 300
 DEFAULT_YIELD_RESET = 600  # a session that lasted this long clears the takeover count
-PLATFORMS = [Platform.COVER, Platform.SENSOR, Platform.BUTTON]
+PLATFORMS = [Platform.COVER, Platform.SENSOR, Platform.BUTTON, Platform.SELECT]
 
 # --- Cloud REST (OAuth2) ---------------------------------------------------- #
 BASE_URL = "https://integration.niceappdomain.com/myNiceCloud/"
@@ -57,6 +57,28 @@ SETTLED_STATES = {STATE_OPEN, STATE_CLOSED, STATE_STOPPED}
 SIGNAL_STATE = f"{DOMAIN}_state_{{}}"
 SIGNAL_AVAILABLE = f"{DOMAIN}_avail_{{}}"
 SIGNAL_CONNECTION = f"{DOMAIN}_connection_{{}}"
+SIGNAL_T4 = f"{DOMAIN}_t4_{{}}"
+SIGNAL_COMMAND = f"{DOMAIN}_command_{{}}"
+DOOR_ACTIONS = ("open", "close", "stop")
+
+# Routine IT4WIFI actions, keyed by their bit position in T4_allowed.
+T4_ACTIONS = {
+    "step_by_step": 1,
+    "remote_stop": 2,
+    "remote_open": 3,
+    "remote_close": 4,
+    "partial_open_1": 5,
+    "partial_open_2": 6,
+    "partial_open_3": 7,
+    "courtesy_light_timer": 17,
+    "courtesy_light_toggle": 18,
+    "master_step_by_step": 19,
+    "master_open": 20,
+    "master_close": 21,
+    "slave_step_by_step": 22,
+    "slave_open": 23,
+    "slave_close": 24,
+}
 
 # Timings.
 KEEPALIVE_INTERVAL = 15.0  # seconds; module drops sessions idle for ~30 s (measured)

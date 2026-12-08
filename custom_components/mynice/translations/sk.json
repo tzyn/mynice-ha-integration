@@ -33,7 +33,33 @@
   },
   "entity": {
     "button": {
-      "reconnect": {"name": "Znovu pripojiť"}
+      "reconnect": {"name": "Znovu pripojiť"},
+      "execute_command": {"name": "Vykonať príkaz"}
+    },
+    "select": {
+      "command": {
+        "name": "Príkaz",
+        "state": {
+          "open": "Otvoriť",
+          "close": "Zavrieť",
+          "stop": "Zastaviť",
+          "step_by_step": "Krok za krokom",
+          "remote_stop": "Zastaviť ako ovládač",
+          "remote_open": "Otvoriť ako ovládač",
+          "remote_close": "Zavrieť ako ovládač",
+          "partial_open_1": "Čiastočné otvorenie 1",
+          "partial_open_2": "Čiastočné otvorenie 2",
+          "partial_open_3": "Čiastočné otvorenie 3",
+          "courtesy_light_timer": "Časovač osvetlenia",
+          "courtesy_light_toggle": "Prepnúť osvetlenie",
+          "master_step_by_step": "Hlavné krídlo krok za krokom",
+          "master_open": "Otvoriť hlavné krídlo",
+          "master_close": "Zavrieť hlavné krídlo",
+          "slave_step_by_step": "Vedľajšie krídlo krok za krokom",
+          "slave_open": "Otvoriť vedľajšie krídlo",
+          "slave_close": "Zavrieť vedľajšie krídlo"
+        }
+      }
     },
     "sensor": {
       "connection": {
@@ -45,6 +71,10 @@
         }
       },
       "local_ip": {"name": "Lokálna IP adresa"},
+      "t4_capabilities": {
+        "name": "Možnosti T4",
+        "state": {"unknown": "Neznáme", "reported": "Zistené"}
+      },
       "local_control": {
         "name": "Lokálne ovládanie",
         "state": {

@@ -10,6 +10,7 @@ import random
 import re
 import ssl
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -25,6 +26,7 @@ from .const import (
     PROXY_PORT,
     SESSION_ERROR_CODES,
     STX,
+    T4_ACTIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -152,6 +154,31 @@ def parse_door_statuses(xml: str) -> dict[str, str]:
         if ds:
             out["1"] = ds
     return out
+
+
+def parse_t4_allowed(xml: str) -> dict[str, int]:
+    """Read T4 masks for devices advertising a writable T4 action service."""
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as err:
+        raise NiceApiError("invalid INFO response") from err
+    result: dict[str, int] = {}
+    for device in root.findall(".//Device"):
+        device_id = device.get("id")
+        allowed = device.find("./Properties/T4_allowed")
+        service = device.find("./Services/T4Action")
+        if (
+            device_id is None
+            or allowed is None
+            or service is None
+            or "w" not in service.get("perm", "").lower()
+        ):
+            continue
+        value = allowed.get("values")
+        if value is None or not re.fullmatch(r"(?:0[xX])?[0-9a-fA-F]{1,64}", value):
+            raise NiceApiError("invalid T4_allowed mask in INFO response")
+        result[device_id] = int(value, 16)
+    return result
 
 
 def _ssl_context() -> ssl.SSLContext:
@@ -452,6 +479,22 @@ class NhkSession:
         xml = self.header("STATUS") + "\n   <Sign></Sign>\n</Request>"
         return self.frame(xml, signed=True)
 
+    def build_info(self) -> bytes:
+        return self.frame(self.header("INFO") + "\n   <Sign></Sign>\n</Request>", signed=True)
+
+    def build_t4_change(self, device_id: str, action: int) -> bytes:
+        if not device_id.isascii() or not device_id.isdigit():
+            raise NiceApiError("invalid device ID")
+        if action not in T4_ACTIONS.values():
+            raise NiceApiError("unsupported T4 command")
+        code = _b64(f"{action:03x}".encode("ascii"))
+        body = (
+            f'\n   <Devices>\n      <Device id="{device_id}">\n'
+            f"         <Services>\n            <T4Action>{code}</T4Action>\n"
+            "         </Services>\n      </Device>\n   </Devices>"
+        )
+        return self.frame(self.header("CHANGE") + body + "\n   <Sign></Sign>\n</Request>", signed=True)
+
     def build_change(self, action: str) -> bytes:
         if action not in ("open", "close", "stop"):
             raise ValueError(action)
@@ -587,6 +630,18 @@ class NhkClient:
         if sess is None:
             raise NiceApiError(f"no session for {mac}")
         await self._write(sess.build_status())
+
+    async def send_info(self, mac: str) -> None:
+        sess = self.sessions.get(mac)
+        if sess is None:
+            raise NiceApiError(f"no session for {mac}")
+        await self._write(sess.build_info())
+
+    async def send_t4_change(self, mac: str, device_id: str, action: int) -> None:
+        sess = self.sessions.get(mac)
+        if sess is None:
+            raise NiceApiError(f"no session for {mac}")
+        await self._write(sess.build_t4_change(device_id, action))
 
     async def send_change(self, mac: str, action: str) -> None:
         sess = self.sessions.get(mac)
