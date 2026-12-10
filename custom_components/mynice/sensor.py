@@ -80,17 +80,6 @@ async def async_setup_entry(
         for automation_id in automation_doors
         for action in ("full_open", "partial_open_1", "partial_open_2", "partial_open_3")
     }
-    renamed_times = {
-        f"{DOMAIN}_{automation_id}_{old_key}": (
-            f"{DOMAIN}_{automation_id}_calibration_full_{direction}_time",
-            f"sensor.{DOMAIN}_{automation_id}_full_{direction}_time_calibrated",
-        )
-        for automation_id in automation_doors
-        for old_key, direction in (
-            ("calibration_full_reference", "opening"),
-            ("calibration_closing_time", "closing"),
-        )
-    }
     registry = er.async_get(hass)
     for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
         if (
@@ -105,15 +94,6 @@ async def async_setup_entry(
             )
         ):
             registry.async_remove(registered.entity_id)
-        elif (
-            registered.domain == "sensor"
-            and registered.platform == DOMAIN
-            and registered.unique_id in renamed_times
-        ):
-            unique_id, entity_id = renamed_times[registered.unique_id]
-            registry.async_update_entity(
-                registered.entity_id, new_unique_id=unique_id, new_entity_id=entity_id
-            )
     doors = {door["mac"]: door for door in hub.doors if door.get("mac") and door.get("creds")}
     async_add_entities(
         entity
@@ -128,7 +108,7 @@ async def async_setup_entry(
         entity
         for door in automation_doors.values()
         for entity in (
-            NiceReportedGateStatusSensor(hub, door),
+            NiceReportedGateStateSensor(hub, door),
             NiceCalibrationStatusSensor(hub, door),
             NiceCalibrationTimeSensor(hub, door),
             NiceCalibrationTimeSensor(hub, door, "closing"),
@@ -136,17 +116,17 @@ async def async_setup_entry(
     )
 
 
-class NiceReportedGateStatusSensor(SensorEntity):
+class NiceReportedGateStateSensor(SensorEntity):
     """Expose the controller status without the cover's open/stopped mapping."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
-    _attr_translation_key = "reported_gate_status"
+    _attr_translation_key = "reported_gate_state"
 
     def __init__(self, hub: NiceHub, door: dict) -> None:
         self._hub = hub
         self._automation_id = door["automation_id"]
-        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_reported_gate_status"
+        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_reported_gate_state"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, door["mac"])})
 
     async def async_added_to_hass(self) -> None:

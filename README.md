@@ -99,10 +99,10 @@ The **Obstruction** sensor shows the obstruction flag reported by the controller
 It is unknown until a valid value is received and unavailable while disconnected.
 It does not identify the cause and is not a replacement for the gate's safety system.
 
-The read-only **Reported gate status** sensor exposes the controller's actual
+The read-only **Reported gate state** sensor exposes the controller's actual
 status, including **Stopped**. Home Assistant's standard cover has no stopped
 state, so it displays **Open** for a stationary gate that is not closed; this
-does not necessarily mean fully open. The reported-status sensor is unknown
+does not necessarily mean fully open. The reported-state sensor is unknown
 until a status is received and unavailable while disconnected.
 
 ### Estimated gate state
@@ -145,12 +145,6 @@ If you calibrated before the closing-time sensor was added, run calibration agai
 to measure it. Only a completely successful calibration replaces the previous
 times; ordinary movements do not change them. Closing time is informational and
 does not affect the current open-state estimate.
-
-The calibration time sensors have been renamed. Existing entity IDs change to
-`sensor.mynice_<automation_id>_full_opening_time_calibrated` and
-`sensor.mynice_<automation_id>_full_closing_time_calibrated`; update any
-dashboards and automations that refer to their previous IDs. Verify the readings
-after upgrading and recalibrate if they are unknown.
 
 After upgrading from the previous partial-calibration feature, run calibration
 again: its old times and threshold are not reused because ordinary openings could

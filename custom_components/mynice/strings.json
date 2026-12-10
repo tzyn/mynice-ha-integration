@@ -69,8 +69,8 @@
       "opening_threshold": {"name": "Full opening threshold"}
     },
     "sensor": {
-      "reported_gate_status": {
-        "name": "Reported gate status",
+      "reported_gate_state": {
+        "name": "Reported gate state",
         "state": {
           "open": "Open",
           "closed": "Closed",
