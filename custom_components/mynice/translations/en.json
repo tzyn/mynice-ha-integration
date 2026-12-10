@@ -78,6 +78,17 @@
       "minimum_opening_time": {"name": "Minimum full opening time"}
     },
     "sensor": {
+      "reported_gate_status": {
+        "name": "Reported gate status",
+        "state": {
+          "open": "Open",
+          "closed": "Closed",
+          "opening": "Opening",
+          "closing": "Closing",
+          "stopping": "Stopping",
+          "stopped": "Stopped"
+        }
+      },
       "calibration_status": {
         "name": "Calibration status",
         "state": {

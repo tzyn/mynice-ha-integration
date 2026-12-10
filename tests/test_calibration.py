@@ -85,6 +85,37 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     await self.hub.async_start_calibration(self.door)
         self.hub._client.send_change.assert_not_awaited()
 
+    async def test_stopped_during_partial_aborts_without_saving_or_further_commands(self):
+        self.hub.restore_calibration_time(1, "partial_open_1", 8)
+
+        async def change(_mac, action):
+            self.publish(*(("opening", "open") if action == "open" else ("closing", "closed")))
+
+        async def t4(_mac, _device, _code):
+            self.publish("opening", "stopped")
+
+        self.hub._client.send_change.side_effect = change
+        self.hub._client.send_t4_change.side_effect = t4
+        task = await self.start()
+        await asyncio.wait_for(task, 2)
+        self.assertEqual(self.hub.calibration_status_for(1), "failed")
+        self.assertEqual(self.hub.calibration_error_for(1), "The gate reported stopped")
+        self.assertEqual(self.hub.calibration_time_for(1, "partial_open_1"), 8)
+        self.assertEqual(self.hub._client.send_change.await_count, 2)
+        self.assertEqual(self.hub._client.send_t4_change.await_count, 1)
+        self.assertIsNone(self.hub.position_estimate_for(1))
+
+    async def test_manual_partial_stopped_discards_observation(self):
+        clock = [0.0]
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            await self.hub.async_t4_action(self.door, "partial_open_1")
+            clock[0] = 1
+            self.publish("opening")
+            clock[0] = 6
+            self.publish("stopped")
+        self.assertIsNone(self.hub.calibration_time_for(1, "partial_open_1"))
+        self.assertIsNone(self.hub.position_estimate_for(1))
+
     async def test_other_automation_command_interrupts_shared_accessory(self):
         other = {**self.door, "automation_id": 2, "device_id": "2"}
         self.hub._route["A"]["2"] = 2

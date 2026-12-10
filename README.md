@@ -99,6 +99,12 @@ The **Obstruction** sensor shows the obstruction flag reported by the controller
 It is unknown until a valid value is received and unavailable while disconnected.
 It does not identify the cause and is not a replacement for the gate's safety system.
 
+The read-only **Reported gate status** sensor exposes the controller's actual
+status, including **Stopped**. Home Assistant's standard cover has no stopped
+state, so it displays **Open** for a stationary gate that is not closed; this
+does not necessarily mean fully open. The reported-status sensor is unknown
+until a status is received and unavailable while disconnected.
+
 ### Estimated gate state
 
 The read-only **Estimated gate state** sensor shows partially opened or fully

@@ -13,6 +13,38 @@ from _loader import COMPONENT, binary_sensor, const, coordinator, sensor  # noqa
 
 
 class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reported_gate_status_preserves_raw_state_and_availability(self):
+        hub = MagicMock()
+        door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
+        hub.doors = [door, door]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        added = []
+        await sensor.async_setup_entry(
+            hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
+        )
+        reported = [entity for entity in added if isinstance(entity, sensor.NiceReportedGateStatusSensor)]
+        self.assertEqual(len(reported), 1)
+        entity = reported[0]
+        entity.hass = hass
+        entity.async_on_remove = MagicMock()
+        entity.async_write_ha_state = MagicMock()
+        with patch.object(sensor, "async_dispatcher_connect") as connect:
+            await entity.async_added_to_hass()
+            self.assertEqual([call.args[1] for call in connect.call_args_list], [
+                const.SIGNAL_STATE.format(1), const.SIGNAL_AVAILABLE.format(1)
+            ])
+            for value in (None, "opening", "stopped", "open", "closed", "closing", "stopping", "other"):
+                hub.state_for.return_value = value
+                connect.call_args_list[0].args[2](value)
+                self.assertEqual(entity.native_value, value)
+            hub.available_for.return_value = False
+            connect.call_args_list[1].args[2](False)
+            self.assertFalse(entity.available)
+            hub.available_for.return_value = True
+            connect.call_args_list[1].args[2](True)
+            self.assertTrue(entity.available)
+
     async def test_obstruction_sensor_setup_state_and_signals(self):
         hub = MagicMock()
         door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
@@ -154,6 +186,9 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         for path in (COMPONENT / "strings.json", COMPONENT / "translations/en.json",
                      COMPONENT / "translations/sk.json"):
             translations = json.loads(path.read_text())["entity"]["sensor"]
+            self.assertEqual(set(translations["reported_gate_status"]["state"]), {
+                "open", "closed", "opening", "closing", "stopping", "stopped",
+            })
             for key in sensor.DIAGNOSTIC_KEYS:
                 self.assertIn("name", translations[key])
                 if key in sensor.ENUM_OPTIONS:

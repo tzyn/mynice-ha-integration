@@ -16,6 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
     DOMAIN, SIGNAL_AVAILABLE, SIGNAL_CALIBRATION, SIGNAL_CONNECTION, SIGNAL_POSITION_ESTIMATE,
+    SIGNAL_STATE,
 )
 from .coordinator import NiceHub
 from .position import MAX_OPENING_TIME, valid_opening_time
@@ -98,10 +99,45 @@ async def async_setup_entry(
         entity
         for door in automation_doors.values()
         for entity in (
+            NiceReportedGateStatusSensor(hub, door),
             NiceCalibrationStatusSensor(hub, door),
             *(NiceCalibrationTimeSensor(hub, door, action) for action in CALIBRATION_ACTIONS),
         )
     )
+
+
+class NiceReportedGateStatusSensor(SensorEntity):
+    """Expose the controller status without the cover's open/stopped mapping."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "reported_gate_status"
+
+    def __init__(self, hub: NiceHub, door: dict) -> None:
+        self._hub = hub
+        self._automation_id = door["automation_id"]
+        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_reported_gate_status"
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, door["mac"])})
+
+    async def async_added_to_hass(self) -> None:
+        for signal in (SIGNAL_STATE, SIGNAL_AVAILABLE):
+            self.async_on_remove(
+                async_dispatcher_connect(
+                    self.hass, signal.format(self._automation_id), self._update
+                )
+            )
+
+    @callback
+    def _update(self, *_args) -> None:
+        self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return self._hub.available_for(self._automation_id)
+
+    @property
+    def native_value(self) -> str | None:
+        return self._hub.state_for(self._automation_id)
 
 
 class NicePositionEstimateSensor(SensorEntity):

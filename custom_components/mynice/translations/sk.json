@@ -78,6 +78,17 @@
       "minimum_opening_time": {"name": "Minimálny čas úplného otvorenia"}
     },
     "sensor": {
+      "reported_gate_status": {
+        "name": "Hlásený stav brány",
+        "state": {
+          "open": "Otvorená",
+          "closed": "Zatvorená",
+          "opening": "Otvára sa",
+          "closing": "Zatvára sa",
+          "stopping": "Zastavuje sa",
+          "stopped": "Zastavená"
+        }
+      },
       "calibration_status": {
         "name": "Stav kalibrácie",
         "state": {
