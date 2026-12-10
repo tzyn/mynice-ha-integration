@@ -96,7 +96,7 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         entry = MagicMock(entry_id="entry")
         added = []
         await sensor.async_setup_entry(hass, entry, lambda entities: added.extend(entities))
-        real_hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [])
+        real_hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [])
         self.assertEqual(
             set(sensor.DIAGNOSTIC_KEYS),
             set(real_hub.diagnostics_for("A")) - {"last_status_received"},
@@ -194,6 +194,10 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(
                 set(translations["estimated_gate_state"]["state"]),
                 set(sensor.NicePositionEstimateSensor._attr_options),
+            )
+            self.assertEqual(
+                set(translations["calibration_status"]["state"]),
+                set(sensor.NiceCalibrationStatusSensor._attr_options),
             )
             for key in sensor.DIAGNOSTIC_KEYS:
                 self.assertIn("name", translations[key])

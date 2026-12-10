@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from functools import partial
 from time import monotonic
@@ -40,9 +40,10 @@ from .api import (
     parse_error,
     raise_for_session_error,
 )
-from .calibration import CalibrationError, CalibrationRun
+from .calibration import CalibrationError, CalibrationRun, CalibrationValidation, VALIDATION_TOLERANCE
 from .const import (
     CLOUD_RETRY_LOCAL_INTERVAL,
+    CONF_INVALID_CALIBRATIONS,
     DEFAULT_YIELD_INITIAL,
     DEFAULT_YIELD_MAX,
     DEFAULT_YIELD_RESET,
@@ -147,6 +148,15 @@ class NiceHub:
         self._calibration_errors: dict[int, str] = {}
         self._calibration_times: dict[int, float] = {}
         self._calibration_closing_times: dict[int, float] = {}
+        self._validation_runs: dict[int, CalibrationValidation] = {}
+        saved_invalid = entry.data.get(CONF_INVALID_CALIBRATIONS, {})
+        if not isinstance(saved_invalid, Mapping) or not all(
+            isinstance(key, str) and isinstance(reason, str)
+            for key, reason in saved_invalid.items()
+        ):
+            _LOGGER.error("Nice: invalid saved calibration validity data")
+            raise ValueError("Invalid saved calibration validity data")
+        self._invalid_calibrations: dict[str, str] = dict(saved_invalid)
         self._available: dict[int, bool] = {}  # automation_id -> session up?
         self._t4_allowed: dict[str, dict[str, int]] = {}
         self._selected_commands: dict[int, str] = {}
@@ -245,6 +255,8 @@ class NiceHub:
         return self._obstructions.get(automation_id)
 
     def position_estimate_for(self, automation_id: int) -> str | None:
+        if str(automation_id) in self._invalid_calibrations:
+            return None
         estimate = self._position_estimates.get(automation_id)
         return estimate.value if estimate else "uncalibrated"
 
@@ -254,10 +266,51 @@ class NiceHub:
         async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
 
     def calibration_status_for(self, automation_id: int) -> str:
+        if (
+            str(automation_id) in self._invalid_calibrations
+            and self._calibration_status.get(automation_id) != "running"
+        ):
+            return "invalid"
         return self._calibration_status.get(automation_id, "idle")
 
     def calibration_error_for(self, automation_id: int) -> str | None:
-        return self._calibration_errors.get(automation_id)
+        return self._calibration_errors.get(automation_id) or self._invalid_calibrations.get(
+            str(automation_id)
+        )
+
+    def _save_invalid_calibrations(self) -> None:
+        self.hass.config_entries.async_update_entry(
+            self.entry,
+            data={**self.entry.data, CONF_INVALID_CALIBRATIONS: dict(self._invalid_calibrations)},
+        )
+
+    def _finish_validation(self, automation_id: int, validation: CalibrationValidation) -> None:
+        if not validation.complete or self._validation_runs.get(automation_id) is not validation:
+            return
+        self._validation_runs.pop(automation_id)
+        opening = self._calibration_times.get(automation_id)
+        closing = self._calibration_closing_times.get(automation_id)
+        opening_measured = validation.opening_time
+        closing_measured = validation.closing_time
+        if opening is None or closing is None or opening_measured is None or closing_measured is None:
+            return
+        differences = [
+            f"{direction}: {measured:.1f}s (calibrated {reference:.1f}s)"
+            for direction, measured, reference in (
+                ("opening", opening_measured, opening),
+                ("closing", closing_measured, closing),
+            )
+            if abs(measured - reference) > reference * VALIDATION_TOLERANCE
+        ]
+        if not differences:
+            return
+        reason = "Calibration differs by more than 5%: " + ", ".join(differences)
+        self._calibration_errors.pop(automation_id, None)
+        self._invalid_calibrations[str(automation_id)] = reason
+        self._save_invalid_calibrations()
+        _LOGGER.warning("Nice: calibration invalid for %s: %s", automation_id, reason)
+        async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+        async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
 
     def calibration_time_for(self, automation_id: int) -> float | None:
         return self._calibration_times.get(automation_id)
@@ -303,6 +356,7 @@ class NiceHub:
                 "Calibration requires a closed, connected gate and no obstruction"
             )
         automation_id = door["automation_id"]
+        self._validation_runs.pop(automation_id, None)
         run = CalibrationRun()
         self._calibration_runs[automation_id] = run
         self._calibration_status[automation_id] = "running"
@@ -321,6 +375,10 @@ class NiceHub:
             run.check()
             self._calibration_closing_times[automation_id] = closing_seconds
             self._set_calibration_time(automation_id, opening_seconds)
+            if str(automation_id) in self._invalid_calibrations:
+                del self._invalid_calibrations[str(automation_id)]
+                self._save_invalid_calibrations()
+                async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
             self._calibration_status[automation_id] = "completed"
             succeeded = True
         except CalibrationError as err:
@@ -420,6 +478,7 @@ class NiceHub:
     # --- commands ---------------------------------------------------------- #
     async def _send_tracked_command(
         self, door: dict, send: Callable[[], Awaitable[None]], *, calibration: bool = False,
+        validation_action: str | None = None,
     ) -> None:
         automation_id = door["automation_id"]
         run = self._calibration_runs.get(automation_id)
@@ -433,9 +492,33 @@ class NiceHub:
                 if other_run is not None:
                     other_run.abort("Another gate command interrupted calibration")
         for other_id in self._route.get(door.get("mac"), {}).values():
+            if other_id != automation_id:
+                self._validation_runs.pop(other_id, None)
             if other_id != automation_id and other_id in self._position_estimates:
                 self._position_estimates[other_id].reset(preserve_reported=True)
                 async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(other_id))
+        validation = self._validation_runs.pop(automation_id, None)
+        if (
+            not calibration and validation_action == "open"
+            and str(door.get("device_id")) == "1"
+            and self.available_for(automation_id)
+            and self.state_for(automation_id) == "closed"
+            and self.obstruction_for(automation_id) is False
+            and automation_id in self._calibration_times
+            and automation_id in self._calibration_closing_times
+            and str(automation_id) not in self._invalid_calibrations
+        ):
+            validation = CalibrationValidation(monotonic())
+        elif (
+            not calibration and validation_action == "close"
+            and validation is not None and validation.phase == "open"
+            and not validation.pending
+        ):
+            validation.pending = True
+        else:
+            validation = None
+        if validation is not None:
+            self._validation_runs[automation_id] = validation
         estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
         generation = estimate.begin_command()
         async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
@@ -444,6 +527,12 @@ class NiceHub:
             await send()
             sent = True
         finally:
+            if validation is not None and self._validation_runs.get(automation_id) is validation:
+                if sent:
+                    validation.pending = False
+                    self._finish_validation(automation_id, validation)
+                else:
+                    self._validation_runs.pop(automation_id)
             previous = estimate.value
             estimate.finish_command(generation, sent)
             if estimate.value != previous:
@@ -460,7 +549,7 @@ class NiceHub:
         )
         await self._send_tracked_command(
             door, lambda: self._client.send_change(mac, action),
-            calibration=_calibration,
+            calibration=_calibration, validation_action=action,
         )
 
     def t4_actions_for(self, door: dict) -> set[str]:
@@ -521,6 +610,7 @@ class NiceHub:
         for automation_id in self._route.get(mac, {}).values():
             self._available[automation_id] = available
             if not available:
+                self._validation_runs.pop(automation_id, None)
                 self._obstructions.pop(automation_id, None)
                 run = self._calibration_runs.get(automation_id)
                 if run:
@@ -540,6 +630,8 @@ class NiceHub:
             if automation_id is None or self.obstruction_for(automation_id) == value:
                 continue
             self._obstructions[automation_id] = value
+            if value is not False:
+                self._validation_runs.pop(automation_id, None)
             run = self._calibration_runs.get(automation_id)
             if run and value is not False:
                 run.abort("Obstruction detected or obstruction state unknown")
@@ -566,10 +658,17 @@ class NiceHub:
                 _LOGGER.debug("Nice door %s -> %s", automation_id, status)
             estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
             old_value = estimate.value
-            estimate.update(status, monotonic(), self.obstruction_for(automation_id))
+            now = monotonic()
+            estimate.update(status, now, self.obstruction_for(automation_id))
             if estimate.value != old_value:
                 async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
             self._states[automation_id] = status
+            validation = self._validation_runs.get(automation_id)
+            if validation is not None:
+                if validation.update(status, now):
+                    self._finish_validation(automation_id, validation)
+                else:
+                    self._validation_runs.pop(automation_id, None)
             run = self._calibration_runs.get(automation_id)
             if run:
                 run.publish(status)

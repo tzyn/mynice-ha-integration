@@ -9,6 +9,7 @@ from .api import NiceApiError
 
 MOTION_TIMEOUT = 600.0
 START_TIMEOUT = 30.0
+VALIDATION_TOLERANCE = 0.05
 
 
 class CalibrationError(NiceApiError):
@@ -88,3 +89,42 @@ class CalibrationRun:
                 return elapsed
             elif started is not None or status != ("closed" if moving == "opening" else "open"):
                 raise CalibrationError("The gate reported unexpected movement")
+
+
+class CalibrationValidation:
+    """Track one uninterrupted opening and closing without commanding movement."""
+
+    def __init__(self, requested_at: float) -> None:
+        self.phase = "closed"
+        self.requested_at = requested_at
+        self.started: float | None = None
+        self.opening_time: float | None = None
+        self.closing_time: float | None = None
+        self.pending = True
+
+    def update(self, status: str, now: float) -> bool:
+        """Return whether the reported sequence can still be validated."""
+        if self.phase == "closed" and self.opening_time is None and now - self.requested_at > START_TIMEOUT:
+            return False
+        if status == self.phase:
+            return True
+        if self.phase == "closed" and status == "opening":
+            self.started = now
+        elif self.phase == "opening" and status == "open":
+            if self.started is None or not 0 < now - self.started <= MOTION_TIMEOUT:
+                return False
+            self.opening_time = now - self.started
+        elif self.phase == "open" and status == "closing":
+            self.started = now
+        elif self.phase == "closing" and status == "closed":
+            if self.started is None or not 0 < now - self.started <= MOTION_TIMEOUT:
+                return False
+            self.closing_time = now - self.started
+        else:
+            return False
+        self.phase = status
+        return True
+
+    @property
+    def complete(self) -> bool:
+        return not self.pending and self.opening_time is not None and self.closing_time is not None

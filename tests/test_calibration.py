@@ -17,7 +17,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         self.door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
         hass = MagicMock()
         hass.async_create_task.side_effect = lambda coro, name: asyncio.create_task(coro)
-        self.hub = coordinator.NiceHub(hass, MagicMock(), None, [self.door])
+        self.hub = coordinator.NiceHub(hass, MagicMock(data={}), None, [self.door])
         self.hub._client = MagicMock()
         self.hub._client.connected = True
         self.hub._client.has_session.return_value = True
@@ -66,6 +66,171 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         self.hub.restore_calibration_closing_time(1, 25)
         self.assertEqual(self.hub.calibration_closing_time_for(1), 15)
         self.assertEqual(self.hub.state_for(1), "closed")
+
+    async def test_validation_checks_both_times_and_persists_invalid_until_recalibrated(self):
+        self.hub.restore_calibration_time(1, 20)
+        self.hub.restore_calibration_closing_time(1, 40)
+        self.hub.hass.config_entries.async_update_entry.side_effect = (
+            lambda entry, *, data: setattr(entry, "data", data)
+        )
+        clock = [0.0]
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            await self.hub.async_door_action(self.door, "open")
+            clock[0] = 1
+            self.publish("opening")
+            clock[0] = 21
+            self.publish("open")
+            clock[0] = 200
+            self.publish("closing")
+            clock[0] = 243
+            self.publish("closed")
+        self.assertEqual(self.hub.calibration_status_for(1), "invalid")
+        self.assertIn("closing", self.hub.calibration_error_for(1))
+        self.assertIn("43.0s", self.hub.calibration_error_for(1))
+        self.assertIsNone(self.hub.position_estimate_for(1))
+        self.assertEqual(self.hub.calibration_time_for(1), 20)
+        self.assertEqual(self.hub.calibration_closing_time_for(1), 40)
+
+        restarted = coordinator.NiceHub(
+            self.hub.hass, self.hub.entry, None, [self.door]
+        )
+        restarted.restore_calibration_time(1, 20)
+        restarted.restore_calibration_closing_time(1, 40)
+        restarted._set_available("A", True)
+        restarted._publish("A", {"1": "closed"})
+        self.assertEqual(restarted.calibration_status_for(1), "invalid")
+        self.assertIn("closing", restarted.calibration_error_for(1))
+        self.assertIsNone(restarted.position_estimate_for(1))
+        restarted._publish_obstructions("A", {"1": False})
+        with patch.object(
+            restarted, "_calibration_move",
+            new=AsyncMock(side_effect=calibration.CalibrationError("interrupted")),
+        ):
+            await restarted.async_start_calibration(self.door)
+            await asyncio.wait_for(restarted._calibration_tasks[1], 2)
+        self.assertEqual(restarted.calibration_status_for(1), "invalid")
+        self.assertIsNone(restarted.position_estimate_for(1))
+
+        with patch.object(self.hub, "_calibration_move", new=AsyncMock(side_effect=[25, 45])):
+            task = await self.start()
+            await asyncio.wait_for(task, 2)
+        self.assertEqual(self.hub.calibration_status_for(1), "completed")
+        self.assertEqual(self.hub.calibration_time_for(1), 25)
+        self.assertEqual(self.hub.calibration_closing_time_for(1), 45)
+        self.assertEqual(self.hub.position_estimate_for(1), "closed")
+        self.assertEqual(self.hub.entry.data["invalid_calibrations"], {})
+        restored = coordinator.NiceHub(self.hub.hass, self.hub.entry, None, [self.door])
+        restored.restore_calibration_time(1, 25)
+        restored._publish("A", {"1": "closed"})
+        self.assertEqual(restored.calibration_status_for(1), "idle")
+        self.assertEqual(restored.position_estimate_for(1), "closed")
+
+    async def test_validation_threshold_and_explicit_close(self):
+        for opening, closing, expected in ((19, 42, "idle"), (21.1, 40, "invalid"),
+                                           (20, 37.9, "invalid")):
+            with self.subTest(opening=opening, closing=closing):
+                self.setUp()
+                self.hub.restore_calibration_time(1, 20)
+                self.hub.restore_calibration_closing_time(1, 40)
+                clock = [0.0]
+                with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+                    await self.hub.async_door_action(self.door, "open")
+                    clock[0] = 1
+                    self.publish("opening")
+                    clock[0] += opening
+                    self.publish("open")
+                    await self.hub.async_door_action(self.door, "close")
+                    clock[0] += 5
+                    self.publish("closing")
+                    clock[0] += closing
+                    self.publish("closed")
+                self.assertEqual(self.hub.calibration_status_for(1), expected)
+
+    async def test_validation_ignores_unqualified_or_interrupted_cycles(self):
+        for interruption in ("remote", "stopped", "obstruction", "disconnect", "stop_command",
+                             "delayed_start"):
+            with self.subTest(interruption=interruption):
+                self.setUp()
+                self.hub.restore_calibration_time(1, 20)
+                self.hub.restore_calibration_closing_time(1, 40)
+                clock = [0.0]
+                with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+                    if interruption != "remote":
+                        await self.hub.async_door_action(self.door, "open")
+                    clock[0] = 31 if interruption == "delayed_start" else 1
+                    self.publish("opening")
+                    if interruption == "stopped":
+                        self.publish("stopped")
+                    elif interruption == "obstruction":
+                        self.hub._publish_obstructions("A", {"1": True})
+                        self.hub._publish_obstructions("A", {"1": False})
+                    elif interruption == "disconnect":
+                        self.hub._set_available("A", False)
+                        self.hub._set_available("A", True)
+                    elif interruption == "stop_command":
+                        await self.hub.async_door_action(self.door, "stop")
+                    clock[0] = 11
+                    self.publish("open")
+                    clock[0] = 12
+                    self.publish("closing")
+                    clock[0] = 22
+                    self.publish("closed")
+                self.assertNotEqual(self.hub.calibration_status_for(1), "invalid")
+                self.assertFalse(self.hub._validation_runs)
+
+    async def test_events_during_open_send_require_success(self):
+        for succeeds in (False, True):
+            with self.subTest(succeeds=succeeds):
+                self.setUp()
+                self.hub.restore_calibration_time(1, 20)
+                self.hub.restore_calibration_closing_time(1, 40)
+                clock = [0.0]
+
+                async def change(_mac, _action):
+                    for timestamp, state in ((1, "opening"), (11, "open"),
+                                             (12, "closing"), (22, "closed")):
+                        clock[0] = timestamp
+                        self.publish(state)
+                    self.assertNotEqual(self.hub.calibration_status_for(1), "invalid")
+                    if not succeeds:
+                        raise api.NiceApiError("send failed")
+
+                self.hub._client.send_change.side_effect = change
+                with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+                    if succeeds:
+                        await self.hub.async_door_action(self.door, "open")
+                    else:
+                        with self.assertRaises(api.NiceApiError):
+                            await self.hub.async_door_action(self.door, "open")
+                self.assertEqual(
+                    self.hub.calibration_status_for(1), "invalid" if succeeds else "idle"
+                )
+                self.assertFalse(self.hub._validation_runs)
+
+    async def test_failed_close_send_cannot_validate_events_received_during_send(self):
+        self.hub.restore_calibration_time(1, 20)
+        self.hub.restore_calibration_closing_time(1, 40)
+        clock = [0.0]
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            await self.hub.async_door_action(self.door, "open")
+            clock[0] = 1
+            self.publish("opening")
+            clock[0] = 11
+            self.publish("open")
+
+            async def fail_close(_mac, _action):
+                clock[0] = 12
+                self.publish("closing")
+                clock[0] = 22
+                self.publish("closed")
+                self.assertNotEqual(self.hub.calibration_status_for(1), "invalid")
+                raise api.NiceApiError("send failed")
+
+            self.hub._client.send_change.side_effect = fail_close
+            with self.assertRaises(api.NiceApiError):
+                await self.hub.async_door_action(self.door, "close")
+        self.assertNotEqual(self.hub.calibration_status_for(1), "invalid")
+        self.assertFalse(self.hub._validation_runs)
 
     async def test_preflight_refuses_unsafe_or_unavailable(self):
         for reason in ("obstruction", "unknown", "open", "offline", "other_device"):

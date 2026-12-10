@@ -10,6 +10,7 @@ from homeassistant.const import Platform
 DOMAIN = "mynice"
 # Entry-data keys added by the local mode (all optional, so existing entries keep working).
 CONF_DOORS = "doors"  # cached discovery result incl. accessory credentials
+CONF_INVALID_CALIBRATIONS = "invalid_calibrations"
 # Options (all in seconds): how long Home Assistant stays away after another client
 # (the MyNice app) took over the module's single session.
 CONF_YIELD_INITIAL = "yield_initial"

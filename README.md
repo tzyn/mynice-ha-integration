@@ -152,8 +152,25 @@ times; ordinary movements do not change them. Closing time is informational and
 does not affect the current open-state estimate.
 
 **Calibration status** shows the current session's calibration activity and
-returns to **Idle** after a restart. Idle does not mean the saved calibration was
-lost; check the calibrated opening time to confirm it was restored.
+normally returns to **Idle** after a restart. Idle does not mean the saved
+calibration was lost; check the calibrated opening time to confirm it was restored.
+
+After a standard full-open command from Home Assistant while closed, the
+integration checks the opening and closing times if both calibrated times are
+available and it observes an uninterrupted complete cycle.
+Closing may be automatic or commanded in Home Assistant. Validation is skipped
+if opening does not start within 30 seconds, obstruction status is unknown,
+movement is stopped or obstructed, the gate disconnects, another movement
+command interrupts it, or the cycle is not observed completely. Validation
+does not move the gate or update the saved times.
+The controller does not identify whether closing was automatic or remote-initiated,
+and an unreported interruption may make this comparison unreliable.
+
+If either duration differs by more than 5% from its saved time, **Calibration
+status** becomes **Invalid**, with details in its error attribute and the Home
+Assistant log. The estimated state is unknown, even when closed. Invalidity
+persists after a restart until a supervised calibration succeeds; that calibration
+replaces both times without comparing them to the old values.
 
 After upgrading from the previous partial-calibration feature, run calibration
 again: its old times and threshold are not reused because ordinary openings could

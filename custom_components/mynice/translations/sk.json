@@ -86,7 +86,8 @@
           "idle": "Nečinná",
           "running": "Prebieha",
           "completed": "Dokončená",
-          "failed": "Zlyhala"
+          "failed": "Zlyhala",
+          "invalid": "Neplatná"
         }
       },
       "calibration_full_opening_time": {"name": "Čas úplného otvorenia (kalibrovaný)"},

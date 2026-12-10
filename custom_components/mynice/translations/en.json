@@ -86,7 +86,8 @@
           "idle": "Idle",
           "running": "Running",
           "completed": "Completed",
-          "failed": "Failed"
+          "failed": "Failed",
+          "invalid": "Invalid"
         }
       },
       "calibration_full_opening_time": {"name": "Full opening time (calibrated)"},

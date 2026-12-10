@@ -200,7 +200,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_hub_classifies_remote_and_home_assistant_events(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
-        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
         hub._client = MagicMock()
         hub._client.connected = True
         hub._client.has_session.return_value = True
@@ -234,7 +234,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_hub_reports_closed_and_uncalibrated_and_clears_on_disconnect(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
-        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
         hub._set_available("A", True)
         self.assertEqual(hub.position_estimate_for(1), "uncalibrated")
         hub._publish("A", {"1": "closed"})
@@ -256,7 +256,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restored_calibration_does_not_restore_open_estimate(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
-        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
         hub._set_available("A", True)
         hub.restore_calibration_time(1, 20)
         hub._publish("A", {"1": "open"})
@@ -267,7 +267,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_restoring_reference_after_closed_updates_estimate_while_status_is_idle(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
-        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
         hub._set_available("A", True)
         hub._publish("A", {"1": "closed"})
         self.assertEqual(hub.calibration_status_for(1), "idle")
@@ -288,7 +288,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
         for data in (None, SimpleNamespace(native_value=0)):
             with self.subTest(data=data):
-                hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+                hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
                 hub._set_available("A", True)
                 hub._publish("A", {"1": "closed"})
                 entity = sensor.NiceCalibrationTimeSensor(hub, door)

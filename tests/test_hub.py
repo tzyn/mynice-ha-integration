@@ -27,7 +27,7 @@ def make_door(mod: FakeModule, automation_id: int = 12345) -> dict:
 
 
 def make_hub(doors, host=None, cloud=None, on_doors=None, **kw):
-    entry = MagicMock()
+    entry = MagicMock(data={})
     return coordinator.NiceHub(
         MagicMock(), entry, cloud, doors, host=host, on_doors=on_doors, **kw
     )
@@ -430,6 +430,22 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(hub.calibration_time_for(12345), 0)
         self.assertEqual(hub.position_estimate_for(12345), "closed")
         self.assertEqual(self.local.changes, ["open", "close"])
+
+    async def test_validation_over_live_fake_session(self):
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        self.start(hub)
+        await wait_for(lambda: hub.state_for(12345) == "closed")
+        await wait_for(lambda: hub.obstruction_for(12345) is False)
+        hub.restore_calibration_time(12345, 600)
+        hub.restore_calibration_closing_time(12345, 600)
+        await hub.async_door_action(door, "open")
+        for state in ("opening", "open", "closing", "closed"):
+            await self.local.push(state)
+            await wait_for(lambda s=state: hub.state_for(12345) == s)
+        self.assertEqual(hub.calibration_status_for(12345), "invalid")
+        self.assertIn("opening", hub.calibration_error_for(12345))
+        self.assertIsNone(hub.position_estimate_for(12345))
 
     async def test_obstruction_values_are_routed_only_to_matching_devices(self):
         first = make_door(self.local)
