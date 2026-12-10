@@ -246,7 +246,7 @@ class NiceHub:
 
     def position_estimate_for(self, automation_id: int) -> str | None:
         estimate = self._position_estimates.get(automation_id)
-        return estimate.value if estimate else None
+        return estimate.value if estimate else "uncalibrated"
 
     def set_opening_threshold(self, automation_id: int, percent: float) -> None:
         estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())

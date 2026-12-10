@@ -31,10 +31,10 @@ class GatePositionEstimate:
 
     @property
     def value(self) -> str | None:
+        if self.reference is None:
+            return "uncalibrated"
         if self._reported_status == "closed":
             return "closed"
-        if self._reported_status == "open" and self.reference is None:
-            return "uncalibrated"
         return self._value
 
     def reset(self, *, preserve_reported: bool = False) -> None:

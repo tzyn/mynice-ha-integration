@@ -107,19 +107,21 @@ until a status is received and unavailable while disconnected.
 
 ### Estimated gate state
 
-The read-only **Estimated gate state** sensor shows **Closed** when the controller
-reports the gate is closed, even before calibration. If the gate is reported open
-without a calibrated opening time, it shows **Uncalibrated**. After calibration,
-an observed closed → opening → open sequence is classified as **Partially
-opened** or **Fully opened** using its elapsed opening time, whether it was
-initiated in Home Assistant or by a remote.
+The read-only **Estimated gate state** sensor shows **Uncalibrated** when no
+valid opening time is available. After calibration, it shows **Closed** when the
+controller reports the gate is closed. An observed
+closed → opening → open sequence is classified as **Partially opened** or
+**Fully opened** using its elapsed opening time, whether it was initiated in Home
+Assistant or by a remote.
 
 The **Full opening threshold** sets the percentage of the calibrated time needed
 to estimate fully open. It defaults to 95% and can be adjusted from 1% to 100%.
 Shorter openings are estimated as partially open. The threshold is saved across
 restarts. An open gate's estimate is unknown if the calibrated movement was not
-observed from closed or was stopped, obstructed or interrupted. During movement
-or a stopped state it is unknown; while disconnected it is unavailable.
+observed from closed or was stopped, obstructed or interrupted. Once calibrated,
+the estimate is unknown during movement or a stopped state; while disconnected
+it is unavailable. After a restart, a restored calibration remains valid, but an
+open gate's estimated position is unknown until another opening is observed.
 
 The value is an estimate based on timing, not a measured position. Speed changes,
 missed events, unreported obstructions, or external commands may make it inaccurate.
@@ -148,6 +150,10 @@ If you calibrated before the closing-time sensor was added, run calibration agai
 to measure it. Only a completely successful calibration replaces the previous
 times; ordinary movements do not change them. Closing time is informational and
 does not affect the current open-state estimate.
+
+**Calibration status** shows the current session's calibration activity and
+returns to **Idle** after a restart. Idle does not mean the saved calibration was
+lost; check the calibrated opening time to confirm it was restored.
 
 After upgrading from the previous partial-calibration feature, run calibration
 again: its old times and threshold are not reused because ordinary openings could
