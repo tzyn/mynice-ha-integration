@@ -434,7 +434,7 @@ class NiceHub:
                     other_run.abort("Another gate command interrupted calibration")
         for other_id in self._route.get(door.get("mac"), {}).values():
             if other_id != automation_id and other_id in self._position_estimates:
-                self._position_estimates[other_id].reset()
+                self._position_estimates[other_id].reset(preserve_reported=True)
                 async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(other_id))
         estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
         generation = estimate.begin_command()
@@ -547,7 +547,7 @@ class NiceHub:
             if estimate:
                 old_value = estimate.value
                 if value is True:
-                    estimate.reset()
+                    estimate.reset(preserve_reported=True)
                 if estimate.value != old_value:
                     async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
             async_dispatcher_send(self.hass, SIGNAL_OBSTRUCTION.format(automation_id))

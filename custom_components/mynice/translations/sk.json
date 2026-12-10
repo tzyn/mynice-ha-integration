@@ -94,6 +94,8 @@
       "estimated_gate_state": {
         "name": "Odhadovaný stav brány",
         "state": {
+          "closed": "Zatvorená",
+          "uncalibrated": "Nekalibrovaná",
           "partially_open": "Čiastočne otvorená",
           "fully_open": "Úplne otvorená"
         }

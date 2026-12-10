@@ -22,13 +22,36 @@ class PositionEstimateTests(unittest.TestCase):
 
     def test_requires_calibration_and_observed_closed_to_open(self):
         self.cycle(20)
-        self.assertIsNone(self.estimate.value)
+        self.assertEqual(self.estimate.value, "uncalibrated")
         self.estimate.set_reference(20)
+        self.assertIsNone(self.estimate.value)
         self.estimate.update("opening", 30, False)
         self.estimate.update("open", 50, False)
         self.assertIsNone(self.estimate.value)
         self.cycle(20)
         self.assertEqual(self.estimate.value, "fully_open")
+
+    def test_closed_and_uncalibrated_follow_reported_state(self):
+        self.assertIsNone(self.estimate.value)
+        self.estimate.update("closed", 0, True)
+        self.assertEqual(self.estimate.value, "closed")
+        self.estimate.set_threshold(90)
+        self.assertEqual(self.estimate.value, "closed")
+        generation = self.estimate.begin_command()
+        self.assertEqual(self.estimate.value, "closed")
+        self.estimate.finish_command(generation, False)
+        self.assertEqual(self.estimate.value, "closed")
+        self.estimate.update("opening", 1, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.update("open", 2, False)
+        self.assertEqual(self.estimate.value, "uncalibrated")
+        self.estimate.update("stopped", 3, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.update("closed", 4, False)
+        self.estimate.set_reference(20)
+        self.assertEqual(self.estimate.value, "closed")
+        self.estimate.reset()
+        self.assertIsNone(self.estimate.value)
 
     def test_default_and_adjusted_threshold_boundaries(self):
         self.estimate.set_reference(20)
@@ -209,9 +232,31 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
             hub._set_available("A", False)
             self.assertIsNone(hub.position_estimate_for(1))
 
+    async def test_hub_reports_closed_and_uncalibrated_and_clears_on_disconnect(self):
+        door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
+        hub._set_available("A", True)
+        hub._publish("A", {"1": "closed"})
+        self.assertEqual(hub.position_estimate_for(1), "closed")
+        hub._publish_obstructions("A", {"1": True})
+        self.assertEqual(hub.position_estimate_for(1), "closed")
+        hub._publish_obstructions("A", {"1": False})
+        hub._publish("A", {"1": "open"})
+        self.assertEqual(hub.position_estimate_for(1), "uncalibrated")
+        hub.restore_calibration_time(1, 20)
+        self.assertIsNone(hub.position_estimate_for(1))
+        hub._publish("A", {"1": "closed"})
+        hub._set_available("A", False)
+        self.assertIsNone(hub.position_estimate_for(1))
+        hub._set_available("A", True)
+        self.assertIsNone(hub.position_estimate_for(1))
+        hub._publish("A", {"1": "closed"})
+        self.assertEqual(hub.position_estimate_for(1), "closed")
+
     async def test_estimate_sensor_subscribes_to_updates(self):
         hub = MagicMock()
         entity = sensor.NicePositionEstimateSensor(hub, {"mac": "A", "automation_id": 1})
+        self.assertEqual(entity._attr_options, ["closed", "uncalibrated", "partially_open", "fully_open"])
         entity.hass = MagicMock()
         entity.async_on_remove = MagicMock()
         with patch.object(sensor, "async_dispatcher_connect") as connect:

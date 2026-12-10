@@ -390,7 +390,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
         await wait_for(lambda: hub.state_for(12345) == "closed")
         hub.restore_calibration_time(12345, 600)
-        self.assertIsNone(hub.position_estimate_for(12345))
+        self.assertEqual(hub.position_estimate_for(12345), "closed")
         hub.select_command(door, "partial_open_1")
         await hub.async_execute_command(door)
         await wait_for(lambda: self.local.changes == ["t4:MDA1"])
@@ -401,7 +401,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: hub.position_estimate_for(12345) == "partially_open")
         await self.local.push("closed")
         await wait_for(lambda: hub.state_for(12345) == "closed")
-        self.assertIsNone(hub.position_estimate_for(12345))
+        self.assertEqual(hub.position_estimate_for(12345), "closed")
         hub._set_calibration_time(12345, 0.000000001)
         await hub.async_door_action(door, "open")
         await wait_for(lambda: self.local.changes == ["t4:MDA1", "open"])
@@ -428,6 +428,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 2)
         self.assertEqual(hub.calibration_status_for(12345), "completed")
         self.assertGreater(hub.calibration_time_for(12345), 0)
+        self.assertEqual(hub.position_estimate_for(12345), "closed")
         self.assertEqual(self.local.changes, ["open", "close"])
 
     async def test_obstruction_values_are_routed_only_to_matching_devices(self):

@@ -107,16 +107,19 @@ until a status is received and unavailable while disconnected.
 
 ### Estimated gate state
 
-The read-only **Estimated gate state** sensor shows partially opened or fully
-opened. First calibrate the full opening time as described below. Once calibrated,
-an observed closed → opening → open sequence is classified using its elapsed
-opening time, whether it was initiated in Home Assistant or by a remote.
+The read-only **Estimated gate state** sensor shows **Closed** when the controller
+reports the gate is closed, even before calibration. If the gate is reported open
+without a calibrated opening time, it shows **Uncalibrated**. After calibration,
+an observed closed → opening → open sequence is classified as **Partially
+opened** or **Fully opened** using its elapsed opening time, whether it was
+initiated in Home Assistant or by a remote.
 
 The **Full opening threshold** sets the percentage of the calibrated time needed
 to estimate fully open. It defaults to 95% and can be adjusted from 1% to 100%.
 Shorter openings are estimated as partially open. The threshold is saved across
-restarts. An opening is unknown without calibration or a complete observed
-sequence from closed, or if stopped, obstructed, disconnected or interrupted.
+restarts. An open gate's estimate is unknown if the calibrated movement was not
+observed from closed or was stopped, obstructed or interrupted. During movement
+or a stopped state it is unknown; while disconnected it is unavailable.
 
 The value is an estimate based on timing, not a measured position. Speed changes,
 missed events, unreported obstructions, or external commands may make it inaccurate.

@@ -191,6 +191,10 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(translations["reported_gate_state"]["state"]), {
                 "open", "closed", "opening", "closing", "stopping", "stopped",
             })
+            self.assertEqual(
+                set(translations["estimated_gate_state"]["state"]),
+                set(sensor.NicePositionEstimateSensor._attr_options),
+            )
             for key in sensor.DIAGNOSTIC_KEYS:
                 self.assertIn("name", translations[key])
                 if key in sensor.ENUM_OPTIONS:

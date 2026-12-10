@@ -94,6 +94,8 @@
       "estimated_gate_state": {
         "name": "Estimated gate state",
         "state": {
+          "closed": "Closed",
+          "uncalibrated": "Uncalibrated",
           "partially_open": "Partially opened",
           "fully_open": "Fully opened"
         }

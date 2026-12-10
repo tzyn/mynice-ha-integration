@@ -19,18 +19,29 @@ class GatePositionEstimate:
     """Classify a closed-to-open movement against a calibrated reference."""
 
     def __init__(self) -> None:
-        self.value: str | None = None
+        self._value: str | None = None
         self.reference: float | None = None
         self.threshold = DEFAULT_THRESHOLD
+        self._reported_status: str | None = None
         self._last_status: str | None = None
         self._started: float | None = None
         self._terminal: float | None = None
         self._generation = 0
         self._pending = False
 
-    def reset(self) -> None:
+    @property
+    def value(self) -> str | None:
+        if self._reported_status == "closed":
+            return "closed"
+        if self._reported_status == "open" and self.reference is None:
+            return "uncalibrated"
+        return self._value
+
+    def reset(self, *, preserve_reported: bool = False) -> None:
         self._generation += 1
-        self.value = None
+        self._value = None
+        if not preserve_reported:
+            self._reported_status = None
         self._last_status = None
         self._started = None
         self._terminal = None
@@ -41,7 +52,7 @@ class GatePositionEstimate:
             raise ValueError("opening time must be greater than 0 and at most 600 seconds")
         was_closed = self._last_status == "closed"
         self.reference = seconds
-        self.reset()
+        self.reset(preserve_reported=True)
         if was_closed:
             self._last_status = "closed"
 
@@ -50,13 +61,13 @@ class GatePositionEstimate:
             raise ValueError("threshold must be between 1 and 100 percent")
         was_closed = self._last_status == "closed"
         self.threshold = percent
-        self.reset()
+        self.reset(preserve_reported=True)
         if was_closed:
             self._last_status = "closed"
 
     def begin_command(self) -> int:
         last_status = self._last_status
-        self.reset()
+        self.reset(preserve_reported=True)
         self._last_status = last_status
         self._pending = True
         return self._generation
@@ -65,24 +76,25 @@ class GatePositionEstimate:
         if generation != self._generation:
             return
         if not sent:
-            self.reset()
+            self.reset(preserve_reported=True)
             return
         self._pending = False
         self._complete()
 
     def update(self, status: str, now: float, obstructed: bool | None) -> None:
+        self._reported_status = status
         if obstructed is True:
-            self.reset()
+            self.reset(preserve_reported=True)
             return
         previous = self._last_status
         self._last_status = status
         if status == "opening":
             if previous == "closed":
-                self.value = None
+                self._value = None
                 self._started = now
                 self._terminal = None
             elif previous != "opening":
-                self.value = None
+                self._value = None
                 self._started = None
                 self._terminal = None
         elif status == "open" and self._started is not None:
@@ -90,7 +102,7 @@ class GatePositionEstimate:
                 self._terminal = now
             self._complete()
         elif status != "open":
-            self.value = None
+            self._value = None
             self._started = None
             self._terminal = None
 
@@ -99,7 +111,7 @@ class GatePositionEstimate:
             return
         elapsed = self._terminal - self._started
         if self.reference is not None and 0 < elapsed <= MAX_OPENING_TIME:
-            self.value = (
+            self._value = (
                 "fully_open" if elapsed >= self.reference * self.threshold / 100
                 else "partially_open"
             )
