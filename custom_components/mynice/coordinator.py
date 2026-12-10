@@ -473,7 +473,7 @@ class NiceHub:
     # --- commands ---------------------------------------------------------- #
     async def _send_tracked_command(
         self, door: dict, send: Callable[[], Awaitable[None]], *, calibration: bool = False,
-        validation_action: str | None = None,
+        validation_action: str | None = None, estimate_action: str | None = None,
     ) -> None:
         automation_id = door["automation_id"]
         run = self._calibration_runs.get(automation_id)
@@ -515,7 +515,7 @@ class NiceHub:
         if validation is not None:
             self._validation_runs[automation_id] = validation
         estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
-        generation = estimate.begin_command()
+        generation = estimate.begin_command(estimate_action)
         async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
         sent = False
         try:
@@ -544,7 +544,7 @@ class NiceHub:
         )
         await self._send_tracked_command(
             door, lambda: self._client.send_change(mac, action),
-            calibration=_calibration, validation_action=action,
+            calibration=_calibration, validation_action=action, estimate_action=action,
         )
 
     def t4_actions_for(self, door: dict) -> set[str]:
@@ -598,7 +598,9 @@ class NiceHub:
         if action in ("courtesy_light_timer", "courtesy_light_toggle"):
             await send()
         else:
-            await self._send_tracked_command(door, send, calibration=_calibration)
+            await self._send_tracked_command(
+                door, send, calibration=_calibration, estimate_action=action
+            )
 
     # --- internals --------------------------------------------------------- #
     def _set_available(self, mac: str, available: bool) -> None:

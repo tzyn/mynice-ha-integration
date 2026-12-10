@@ -26,6 +26,8 @@ class GatePositionEstimate:
         self._last_status: str | None = None
         self._started: float | None = None
         self._terminal: float | None = None
+        self._direction: str | None = None
+        self._closing_from_full = False
         self._generation = 0
         self._pending = False
 
@@ -45,6 +47,8 @@ class GatePositionEstimate:
         self._last_status = None
         self._started = None
         self._terminal = None
+        self._direction = None
+        self._closing_from_full = False
         self._pending = False
 
     def set_reference(self, seconds: float) -> None:
@@ -65,10 +69,18 @@ class GatePositionEstimate:
         if was_closed:
             self._last_status = "closed"
 
-    def begin_command(self) -> int:
+    def begin_command(self, action: str | None = None) -> int:
+        if action in (
+            "stop", "remote_stop", "step_by_step", "master_step_by_step", "slave_step_by_step",
+        ) and self._direction is not None:
+            self._generation += 1
+            self._pending = True
+            return self._generation
         last_status = self._last_status
+        closing_from_full = self._value == "fully_open"
         self.reset(preserve_reported=True)
         self._last_status = last_status
+        self._closing_from_full = closing_from_full
         self._pending = True
         return self._generation
 
@@ -89,31 +101,54 @@ class GatePositionEstimate:
         previous = self._last_status
         self._last_status = status
         if status == "opening":
-            if previous == "closed":
-                self._value = None
+            if previous != "opening":
+                self._started = now if previous == "closed" else None
+                self._terminal = None
+                self._direction = "opening"
+                self._closing_from_full = False
+            self._value = "opening"
+        elif status == "closing":
+            if previous != "closing":
+                self._closing_from_full = self._closing_from_full or self._value == "fully_open"
                 self._started = now
                 self._terminal = None
-            elif previous != "opening":
-                self._value = None
-                self._started = None
-                self._terminal = None
-        elif status == "open" and self._started is not None:
+                self._direction = "closing"
+            self._value = "closing"
+        elif status == "stopping" and self._direction is not None:
+            pass
+        elif (
+            (status == "open" and self._direction == "opening")
+            or (status == "stopped" and self._direction is not None)
+        ):
+            self._value = None
             if self._terminal is None:
                 self._terminal = now
-            self._complete()
-        elif status != "open":
+            if self._started is None:
+                self._direction = None
+                self._terminal = None
+                self._closing_from_full = False
+            else:
+                self._complete()
+        elif status not in ("open", "stopped") or previous != status:
             self._value = None
             self._started = None
             self._terminal = None
+            self._direction = None
+            self._closing_from_full = False
 
     def _complete(self) -> None:
         if self._pending or self._started is None or self._terminal is None:
             return
         elapsed = self._terminal - self._started
         if self.reference is not None and 0 < elapsed <= MAX_OPENING_TIME:
-            self._value = (
-                "fully_open" if elapsed >= self.reference * self.threshold / 100
-                else "partially_open"
-            )
+            if self._direction == "opening":
+                self._value = (
+                    "fully_open" if elapsed >= self.reference * self.threshold / 100
+                    else "partially_open"
+                )
+            elif self._direction == "closing" and self._closing_from_full:
+                self._value = "partially_open"
         self._started = None
         self._terminal = None
+        self._direction = None
+        self._closing_from_full = False

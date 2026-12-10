@@ -96,6 +96,8 @@
         "state": {
           "closed": "Closed",
           "uncalibrated": "Uncalibrated",
+          "opening": "Opening",
+          "closing": "Closing",
           "partially_open": "Partially opened",
           "fully_open": "Fully opened"
         }

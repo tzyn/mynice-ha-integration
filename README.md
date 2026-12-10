@@ -109,18 +109,22 @@ until a status is received and unavailable while disconnected.
 
 The read-only **Estimated gate state** sensor shows **Uncalibrated** when no
 valid opening time is available. After calibration, it shows **Closed** when the
-controller reports the gate is closed. An observed
-closed → opening → open sequence is classified as **Partially opened** or
-**Fully opened** using its elapsed opening time, whether it was initiated in Home
-Assistant or by a remote.
+controller reports the gate is closed, and **Opening** or **Closing** during
+observed movement. When an opening observed from closed ends in **Open** or
+**Stopped**, it is classified as **Partially opened** or **Fully opened** using
+its elapsed time, whether initiated in Home Assistant or by a remote.
+
+If closing from an estimated fully open position ends in **Stopped** before the
+controller reports closed, the estimate is **Partially opened**. If the starting
+position or movement is unknown, the stopped position remains unknown. The
+separate **Reported gate state** still shows the controller's actual state.
 
 The **Full opening threshold** sets the percentage of the calibrated time needed
 to estimate fully open. It defaults to 95% and can be adjusted from 1% to 100%.
 Shorter openings are estimated as partially open. The threshold is saved across
-restarts. An open gate's estimate is unknown if the calibrated movement was not
-observed from closed or was stopped, obstructed or interrupted. Once calibrated,
-the estimate is unknown during movement or a stopped state; while disconnected
-it is unavailable. After a restart, a restored calibration remains valid, but an
+restarts. An open or stopped gate's position is unknown if the required movement
+was not observed or was obstructed or interrupted. While disconnected the sensor
+is unavailable. After a restart, a restored calibration remains valid, but an
 open gate's estimated position is unknown until another opening is observed.
 
 The value is an estimate based on timing, not a measured position. Speed changes,

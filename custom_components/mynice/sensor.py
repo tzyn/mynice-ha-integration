@@ -157,7 +157,7 @@ class NicePositionEstimateSensor(SensorEntity):
     _attr_should_poll = False
     _attr_translation_key = "estimated_gate_state"
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["closed", "uncalibrated", "partially_open", "fully_open"]
+    _attr_options = ["closed", "uncalibrated", "opening", "closing", "partially_open", "fully_open"]
 
     def __init__(self, hub: NiceHub, door: dict) -> None:
         self._hub = hub

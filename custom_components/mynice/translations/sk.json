@@ -96,6 +96,8 @@
         "state": {
           "closed": "Zatvorená",
           "uncalibrated": "Nekalibrovaná",
+          "opening": "Otvára sa",
+          "closing": "Zatvára sa",
           "partially_open": "Čiastočne otvorená",
           "fully_open": "Úplne otvorená"
         }

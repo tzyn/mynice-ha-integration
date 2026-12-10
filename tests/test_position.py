@@ -67,9 +67,77 @@ class PositionEstimateTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.estimate.set_threshold(invalid)
 
+    def test_stopped_opening_is_classified_using_elapsed_time(self):
+        self.estimate.set_reference(20)
+        for duration, expected in ((18.99, "partially_open"), (19, "fully_open")):
+            with self.subTest(duration=duration):
+                self.estimate.update("closed", 0, False)
+                self.estimate.update("opening", 1, False)
+                self.assertEqual(self.estimate.value, "opening")
+                self.estimate.update("stopping", 2, False)
+                self.assertEqual(self.estimate.value, "opening")
+                self.estimate.update("stopped", 1 + duration, False)
+                self.assertEqual(self.estimate.value, expected)
+                self.estimate.update("stopped", 30, False)
+                self.assertEqual(self.estimate.value, expected)
+
+    def test_stopped_closing_requires_a_known_fully_open_start(self):
+        self.estimate.set_reference(20)
+        self.cycle(20)
+        self.estimate.update("closing", 30, False)
+        self.assertEqual(self.estimate.value, "closing")
+        self.estimate.update("stopping", 31, False)
+        self.assertEqual(self.estimate.value, "closing")
+        self.estimate.update("stopped", 32, False)
+        self.assertEqual(self.estimate.value, "partially_open")
+        self.estimate.update("closed", 33, False)
+        self.assertEqual(self.estimate.value, "closed")
+
+        self.cycle(10)
+        self.estimate.update("closing", 40, False)
+        self.assertEqual(self.estimate.value, "closing")
+        self.estimate.update("stopped", 41, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.reset()
+        self.estimate.update("closing", 50, False)
+        self.assertEqual(self.estimate.value, "closing")
+        self.estimate.update("stopped", 51, False)
+        self.assertIsNone(self.estimate.value)
+
+    def test_stopped_position_is_unknown_after_unobserved_or_obstructed_movement(self):
+        self.estimate.set_reference(20)
+        self.estimate.update("opening", 1, False)
+        self.assertEqual(self.estimate.value, "opening")
+        self.estimate.update("stopped", 10, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.update("closed", 11, False)
+        self.estimate.update("opening", 12, False)
+        self.estimate.update("opening", 13, True)
+        self.estimate.update("stopped", 14, False)
+        self.assertIsNone(self.estimate.value)
+
+    def test_step_command_can_stop_an_observed_opening(self):
+        self.estimate.set_reference(20)
+        self.estimate.update("closed", 0, False)
+        self.estimate.update("opening", 1, False)
+        generation = self.estimate.begin_command("step_by_step")
+        self.estimate.update("stopped", 10, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.finish_command(generation, True)
+        self.assertEqual(self.estimate.value, "partially_open")
+
+    def test_step_command_can_close_from_estimated_fully_open(self):
+        self.estimate.set_reference(20)
+        self.cycle(20)
+        generation = self.estimate.begin_command("step_by_step")
+        self.estimate.finish_command(generation, True)
+        self.estimate.update("closing", 30, False)
+        self.estimate.update("stopped", 31, False)
+        self.assertEqual(self.estimate.value, "partially_open")
+
     def test_interruption_and_missing_events_remain_unknown(self):
         self.estimate.set_reference(20)
-        for interrupt in ("stopped", "closing", "closed", "stopping"):
+        for interrupt in ("closing", "closed"):
             self.estimate.update("closed", 0, False)
             self.estimate.update("opening", 1, False)
             self.estimate.update(interrupt, 3, False)
@@ -232,6 +300,72 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
             hub._set_available("A", False)
             self.assertIsNone(hub.position_estimate_for(1))
 
+    async def test_home_assistant_stop_preserves_observed_movement(self):
+        door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
+        hub._client = MagicMock(connected=True)
+        hub._client.has_session.return_value = True
+        hub._client.send_change = AsyncMock()
+        hub._set_available("A", True)
+        hub.restore_calibration_time(1, 20)
+        clock = [0.0]
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            hub._publish("A", {"1": "closed"})
+            await hub.async_door_action(door, "open")
+            clock[0] = 1
+            hub._publish("A", {"1": "opening"})
+            self.assertEqual(hub.position_estimate_for(1), "opening")
+
+            async def stop(_mac, _action):
+                clock[0] += 9
+                hub._publish("A", {"1": "stopping"})
+                clock[0] += 1
+                hub._publish("A", {"1": "stopped"})
+                self.assertIsNone(hub.position_estimate_for(1))
+
+            hub._client.send_change.side_effect = stop
+            await hub.async_door_action(door, "stop")
+            self.assertEqual(hub.position_estimate_for(1), "partially_open")
+            self.assertEqual(hub.state_for(1), "stopped")
+
+            hub._client.send_change.side_effect = None
+            hub._publish("A", {"1": "closed"})
+            clock[0] = 20
+            hub._publish("A", {"1": "opening"})
+            clock[0] = 40
+            hub._publish("A", {"1": "open"})
+            self.assertEqual(hub.position_estimate_for(1), "fully_open")
+            await hub.async_door_action(door, "close")
+            clock[0] = 41
+            hub._publish("A", {"1": "closing"})
+            self.assertEqual(hub.position_estimate_for(1), "closing")
+            hub._client.send_change.side_effect = stop
+            await hub.async_door_action(door, "stop")
+            self.assertEqual(hub.position_estimate_for(1), "partially_open")
+
+    async def test_failed_stop_does_not_publish_stopped_estimate(self):
+        door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
+        hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
+        hub._client = MagicMock(connected=True)
+        hub._client.has_session.return_value = True
+        hub._set_available("A", True)
+        hub.restore_calibration_time(1, 20)
+        clock = [0.0]
+
+        async def fail_stop(_mac, _action):
+            clock[0] = 5
+            hub._publish("A", {"1": "stopped"})
+            raise api.NiceApiError("send failed")
+
+        hub._client.send_change = AsyncMock(side_effect=fail_stop)
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            hub._publish("A", {"1": "closed"})
+            clock[0] = 1
+            hub._publish("A", {"1": "opening"})
+            with self.assertRaises(api.NiceApiError):
+                await hub.async_door_action(door, "stop")
+        self.assertIsNone(hub.position_estimate_for(1))
+
     async def test_hub_reports_closed_and_uncalibrated_and_clears_on_disconnect(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
         hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
@@ -303,7 +437,10 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
     async def test_estimate_sensor_subscribes_to_updates(self):
         hub = MagicMock()
         entity = sensor.NicePositionEstimateSensor(hub, {"mac": "A", "automation_id": 1})
-        self.assertEqual(entity._attr_options, ["closed", "uncalibrated", "partially_open", "fully_open"])
+        self.assertEqual(
+            entity._attr_options,
+            ["closed", "uncalibrated", "opening", "closing", "partially_open", "fully_open"],
+        )
         entity.hass = MagicMock()
         entity.async_on_remove = MagicMock()
         with patch.object(sensor, "async_dispatcher_connect") as connect:
