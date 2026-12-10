@@ -89,7 +89,8 @@
           "failed": "Failed"
         }
       },
-      "calibration_full_reference": {"name": "Calibrated full opening time"},
+      "calibration_full_opening_time": {"name": "Full opening time (calibrated)"},
+      "calibration_full_closing_time": {"name": "Full closing time (calibrated)"},
       "estimated_gate_state": {
         "name": "Estimated gate state",
         "state": {

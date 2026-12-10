@@ -134,6 +134,57 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
             )
         registry.async_remove.assert_called_once_with("sensor.renamed")
 
+    async def test_calibration_time_ids_are_migrated(self):
+        hub = MagicMock()
+        hub.doors = [{"mac": "A", "automation_id": 1, "creds": {"user": "u"}}]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        registry = MagicMock()
+        entries = [
+            MagicMock(domain="sensor", platform=const.DOMAIN,
+                      unique_id="mynice_1_calibration_full_reference", entity_id="sensor.old_open"),
+            MagicMock(domain="sensor", platform=const.DOMAIN,
+                      unique_id="mynice_1_calibration_closing_time", entity_id="sensor.old_close"),
+            MagicMock(domain="sensor", platform="other",
+                      unique_id="mynice_1_calibration_full_reference", entity_id="sensor.other"),
+        ]
+        with patch.object(sensor.er, "async_get", return_value=registry), patch.object(
+            sensor.er, "async_entries_for_config_entry", return_value=entries
+        ):
+            await sensor.async_setup_entry(
+                hass, MagicMock(entry_id="entry"), lambda entities: list(entities)
+            )
+        self.assertEqual(registry.async_update_entity.call_count, 2)
+        registry.async_update_entity.assert_any_call(
+            "sensor.old_open",
+            new_unique_id="mynice_1_calibration_full_opening_time",
+            new_entity_id="sensor.mynice_1_full_opening_time_calibrated",
+        )
+        registry.async_update_entity.assert_any_call(
+            "sensor.old_close",
+            new_unique_id="mynice_1_calibration_full_closing_time",
+            new_entity_id="sensor.mynice_1_full_closing_time_calibrated",
+        )
+        registry.async_remove.assert_not_called()
+
+    async def test_calibration_id_conflict_is_reported(self):
+        hub = MagicMock()
+        hub.doors = [{"mac": "A", "automation_id": 1, "creds": {"user": "u"}}]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        registry = MagicMock()
+        registry.async_update_entity.side_effect = ValueError("Entity with this ID is already registered")
+        entry = MagicMock(domain="sensor", platform=const.DOMAIN,
+                          unique_id="mynice_1_calibration_full_reference", entity_id="sensor.old")
+        with patch.object(sensor.er, "async_get", return_value=registry), patch.object(
+            sensor.er, "async_entries_for_config_entry", return_value=[entry]
+        ):
+            with self.assertRaisesRegex(ValueError, "already registered"):
+                await sensor.async_setup_entry(
+                    hass, MagicMock(entry_id="entry"), lambda entities: list(entities)
+                )
+        registry.async_remove.assert_not_called()
+
     async def test_sensor_reads_status_and_subscribes_to_updates(self):
         hub = MagicMock()
         hub.connection_for.return_value = "disconnected"

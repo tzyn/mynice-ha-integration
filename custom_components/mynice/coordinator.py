@@ -146,6 +146,7 @@ class NiceHub:
         self._calibration_status: dict[int, str] = {}
         self._calibration_errors: dict[int, str] = {}
         self._calibration_times: dict[int, float] = {}
+        self._calibration_closing_times: dict[int, float] = {}
         self._available: dict[int, bool] = {}  # automation_id -> session up?
         self._t4_allowed: dict[str, dict[str, int]] = {}
         self._selected_commands: dict[int, str] = {}
@@ -266,6 +267,15 @@ class NiceHub:
             return
         self._set_calibration_time(automation_id, seconds)
 
+    def calibration_closing_time_for(self, automation_id: int) -> float | None:
+        return self._calibration_closing_times.get(automation_id)
+
+    def restore_calibration_closing_time(self, automation_id: int, seconds: float) -> None:
+        if automation_id in self._calibration_closing_times:
+            return
+        self._calibration_closing_times[automation_id] = seconds
+        async_dispatcher_send(self.hass, SIGNAL_CALIBRATION.format(automation_id))
+
     def _set_calibration_time(self, automation_id: int, seconds: float) -> None:
         estimate = self._position_estimates.setdefault(automation_id, GatePositionEstimate())
         estimate.set_reference(seconds)
@@ -306,10 +316,11 @@ class NiceHub:
         automation_id = door["automation_id"]
         succeeded = False
         try:
-            seconds = await self._calibration_move(door, run, "open")
-            await self._calibration_move(door, run, "close")
+            opening_seconds = await self._calibration_move(door, run, "open")
+            closing_seconds = await self._calibration_move(door, run, "close")
             run.check()
-            self._set_calibration_time(automation_id, seconds)
+            self._calibration_closing_times[automation_id] = closing_seconds
+            self._set_calibration_time(automation_id, opening_seconds)
             self._calibration_status[automation_id] = "completed"
             succeeded = True
         except CalibrationError as err:

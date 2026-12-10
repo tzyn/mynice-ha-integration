@@ -89,7 +89,8 @@
           "failed": "Zlyhala"
         }
       },
-      "calibration_full_reference": {"name": "Kalibrovaný čas úplného otvorenia"},
+      "calibration_full_opening_time": {"name": "Čas úplného otvorenia (kalibrovaný)"},
+      "calibration_full_closing_time": {"name": "Čas úplného zatvorenia (kalibrovaný)"},
       "estimated_gate_state": {
         "name": "Odhadovaný stav brány",
         "state": {

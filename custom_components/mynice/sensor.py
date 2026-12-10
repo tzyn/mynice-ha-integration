@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 import logging
+from typing import Literal
 
 from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
@@ -79,6 +80,17 @@ async def async_setup_entry(
         for automation_id in automation_doors
         for action in ("full_open", "partial_open_1", "partial_open_2", "partial_open_3")
     }
+    renamed_times = {
+        f"{DOMAIN}_{automation_id}_{old_key}": (
+            f"{DOMAIN}_{automation_id}_calibration_full_{direction}_time",
+            f"sensor.{DOMAIN}_{automation_id}_full_{direction}_time_calibrated",
+        )
+        for automation_id in automation_doors
+        for old_key, direction in (
+            ("calibration_full_reference", "opening"),
+            ("calibration_closing_time", "closing"),
+        )
+    }
     registry = er.async_get(hass)
     for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
         if (
@@ -93,6 +105,15 @@ async def async_setup_entry(
             )
         ):
             registry.async_remove(registered.entity_id)
+        elif (
+            registered.domain == "sensor"
+            and registered.platform == DOMAIN
+            and registered.unique_id in renamed_times
+        ):
+            unique_id, entity_id = renamed_times[registered.unique_id]
+            registry.async_update_entity(
+                registered.entity_id, new_unique_id=unique_id, new_entity_id=entity_id
+            )
     doors = {door["mac"]: door for door in hub.doors if door.get("mac") and door.get("creds")}
     async_add_entities(
         entity
@@ -110,6 +131,7 @@ async def async_setup_entry(
             NiceReportedGateStatusSensor(hub, door),
             NiceCalibrationStatusSensor(hub, door),
             NiceCalibrationTimeSensor(hub, door),
+            NiceCalibrationTimeSensor(hub, door, "closing"),
         )
     )
 
@@ -230,11 +252,15 @@ class NiceCalibrationTimeSensor(RestoreSensor):
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_suggested_display_precision = 1
 
-    def __init__(self, hub: NiceHub, door: dict) -> None:
+    def __init__(
+        self, hub: NiceHub, door: dict, direction: Literal["opening", "closing"] = "opening"
+    ) -> None:
         self._hub = hub
         self._automation_id = door["automation_id"]
-        self._attr_translation_key = "calibration_full_reference"
-        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_calibration_full_reference"
+        self._direction = direction
+        key = f"calibration_full_{direction}_time"
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_{key}"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, door["mac"])})
 
     async def async_added_to_hass(self) -> None:
@@ -243,7 +269,10 @@ class NiceCalibrationTimeSensor(RestoreSensor):
         if data is not None and data.native_value is not None:
             value = data.native_value
             if isinstance(value, (int, float)) and valid_opening_time(value):
-                self._hub.restore_calibration_time(self._automation_id, float(value))
+                if self._direction == "opening":
+                    self._hub.restore_calibration_time(self._automation_id, float(value))
+                else:
+                    self._hub.restore_calibration_closing_time(self._automation_id, float(value))
             else:
                 _LOGGER.warning("Nice: invalid saved calibration time for automation %s", self._automation_id)
         self.async_on_remove(
@@ -258,7 +287,9 @@ class NiceCalibrationTimeSensor(RestoreSensor):
 
     @property
     def native_value(self) -> float | None:
-        return self._hub.calibration_time_for(self._automation_id)
+        if self._direction == "opening":
+            return self._hub.calibration_time_for(self._automation_id)
+        return self._hub.calibration_closing_time_for(self._automation_id)
 
 
 class NiceConnectionEntity(SensorEntity):

@@ -137,10 +137,20 @@ commands are sent. Check **Calibration status** and its error attribute for the
 result. On interruption the gate may still be moving; watch it and use the normal
 stop control if needed.
 
-The read-only **Calibrated full opening time** sensor shows the elapsed time
-between the reported opening and open states. It is unknown until calibration
-succeeds and is saved across restarts. Only a completely successful calibration
-replaces the previous reference; ordinary openings do not change it.
+The read-only **Full opening time (calibrated)** sensor shows the elapsed time
+between the reported opening and open states. **Full closing time (calibrated)**
+shows the elapsed time between the reported closing and closed states. Each is
+unknown until observed by a successful calibration and saved across restarts.
+If you calibrated before the closing-time sensor was added, run calibration again
+to measure it. Only a completely successful calibration replaces the previous
+times; ordinary movements do not change them. Closing time is informational and
+does not affect the current open-state estimate.
+
+The calibration time sensors have been renamed. Existing entity IDs change to
+`sensor.mynice_<automation_id>_full_opening_time_calibrated` and
+`sensor.mynice_<automation_id>_full_closing_time_calibrated`; update any
+dashboards and automations that refer to their previous IDs. Verify the readings
+after upgrading and recalibrate if they are unknown.
 
 After upgrading from the previous partial-calibration feature, run calibration
 again: its old times and threshold are not reused because ordinary openings could

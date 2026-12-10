@@ -44,18 +44,27 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_full_calibration_opens_and_closes_without_t4(self):
         commands = []
+        clock = [0.0]
+        self.assertIsNone(self.hub.calibration_closing_time_for(1))
 
         async def change(_mac, action):
             commands.append(action)
-            self.publish(*(("opening", "open") if action == "open" else ("closing", "closed")))
+            clock[0] += 1
+            self.publish("opening" if action == "open" else "closing")
+            clock[0] += 10 if action == "open" else 15
+            self.publish("open" if action == "open" else "closed")
 
         self.hub._client.send_change.side_effect = change
-        task = await self.start()
-        await asyncio.wait_for(task, 2)
+        with patch.object(calibration, "monotonic", side_effect=lambda: clock[0]):
+            task = await self.start()
+            await asyncio.wait_for(task, 2)
         self.assertEqual(commands, ["open", "close"])
         self.hub._client.send_t4_change.assert_not_awaited()
         self.assertEqual(self.hub.calibration_status_for(1), "completed")
-        self.assertGreater(self.hub.calibration_time_for(1), 0)
+        self.assertEqual(self.hub.calibration_time_for(1), 10)
+        self.assertEqual(self.hub.calibration_closing_time_for(1), 15)
+        self.hub.restore_calibration_closing_time(1, 25)
+        self.assertEqual(self.hub.calibration_closing_time_for(1), 15)
         self.assertEqual(self.hub.state_for(1), "closed")
 
     async def test_preflight_refuses_unsafe_or_unavailable(self):
@@ -108,6 +117,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failure_during_closing_preserves_reference(self):
         self.hub.restore_calibration_time(1, 12)
+        self.hub.restore_calibration_closing_time(1, 18)
 
         async def change(_mac, action):
             self.publish(*(("opening", "open") if action == "open" else ("closing", "stopped")))
@@ -117,6 +127,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 2)
         self.assertEqual(self.hub.calibration_status_for(1), "failed")
         self.assertEqual(self.hub.calibration_time_for(1), 12)
+        self.assertEqual(self.hub.calibration_closing_time_for(1), 18)
 
     async def test_unexpected_direction_and_no_movement_abort(self):
         for unexpected in (None, "opposite", "unobserved_open"):
@@ -173,6 +184,32 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
 
 class CalibrationEntityTests(unittest.IsolatedAsyncioTestCase):
+    async def test_closing_sensor_restores_and_reads_values(self):
+        hub = MagicMock()
+        hub.calibration_closing_time_for.return_value = 15.5
+        entity = sensor.NiceCalibrationTimeSensor(hub, {"mac": "A", "automation_id": 1}, "closing")
+        entity.hass = MagicMock()
+        entity.async_on_remove = MagicMock()
+        entity.async_get_last_sensor_data = AsyncMock(return_value=SimpleNamespace(native_value=15.5))
+        with patch.object(sensor, "async_dispatcher_connect"):
+            await entity.async_added_to_hass()
+        hub.restore_calibration_closing_time.assert_called_once_with(1, 15.5)
+        self.assertEqual(entity.native_value, 15.5)
+        self.assertEqual(entity._attr_unique_id, "mynice_1_calibration_full_closing_time")
+        self.assertEqual(entity._attr_native_unit_of_measurement, "s")
+
+    async def test_closing_sensor_rejects_invalid_saved_duration(self):
+        for value in (0, 601, float("nan")):
+            with self.subTest(value=value):
+                hub = MagicMock()
+                entity = sensor.NiceCalibrationTimeSensor(hub, {"mac": "A", "automation_id": 1}, "closing")
+                entity.hass = MagicMock()
+                entity.async_on_remove = MagicMock()
+                entity.async_get_last_sensor_data = AsyncMock(return_value=SimpleNamespace(native_value=value))
+                with patch.object(sensor, "async_dispatcher_connect"):
+                    await entity.async_added_to_hass()
+                hub.restore_calibration_closing_time.assert_not_called()
+
     async def test_reference_sensor_restores_and_reads_values(self):
         hub = MagicMock()
         hub.calibration_time_for.return_value = 10.5

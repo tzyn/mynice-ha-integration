@@ -147,7 +147,9 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
                 )
                 if module is sensor:
                     references = [entity for entity in added if isinstance(entity, sensor.NiceCalibrationTimeSensor)]
-                    self.assertEqual(references[0]._attr_unique_id, "mynice_1_calibration_full_reference")
+                    self.assertEqual({entity._attr_unique_id for entity in references}, {
+                        "mynice_1_calibration_full_opening_time", "mynice_1_calibration_full_closing_time",
+                    })
                     hub.restore_calibration_time.assert_not_called()
 
     async def test_threshold_setup_restore_and_validation(self):
