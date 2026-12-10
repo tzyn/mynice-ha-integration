@@ -1,4 +1,4 @@
-"""Guarded calibration of full and partial opening times."""
+"""Guarded calibration of the full opening time."""
 from __future__ import annotations
 
 import asyncio
@@ -9,68 +9,6 @@ from .api import NiceApiError
 
 MOTION_TIMEOUT = 600.0
 START_TIMEOUT = 30.0
-
-
-class ObservedOpening:
-    """Measure a Home Assistant opening command from a known closed state."""
-
-    def __init__(self) -> None:
-        self._generation = 0
-        self._action: str | None = None
-        self._command_time = 0.0
-        self._started: float | None = None
-        self._finished: float | None = None
-        self._sent = False
-
-    def reset(self) -> None:
-        self._generation += 1
-        self._action = None
-        self._started = None
-        self._finished = None
-        self._sent = False
-
-    def begin(self, action: str | None, now: float) -> int:
-        self.reset()
-        self._action = action
-        self._command_time = now
-        return self._generation
-
-    def finish(self, generation: int, sent: bool) -> tuple[str, float] | None:
-        if generation != self._generation:
-            return None
-        if not sent:
-            self.reset()
-            return None
-        self._sent = True
-        return self._complete()
-
-    def update(self, status: str, now: float) -> tuple[str, float] | None:
-        if self._action is None:
-            return None
-        if self._started is None:
-            if now - self._command_time > START_TIMEOUT:
-                self.reset()
-            elif status == "opening":
-                self._started = now
-            elif status != "closed":
-                self.reset()
-        elif now - self._started > MOTION_TIMEOUT:
-            self.reset()
-        elif status == "open":
-            if self._finished is None:
-                self._finished = now
-            return self._complete()
-        elif status != "opening" or self._finished is not None:
-            self.reset()
-        return None
-
-    def _complete(self) -> tuple[str, float] | None:
-        if not self._sent or self._action is None or self._started is None or self._finished is None:
-            return None
-        duration = self._finished - self._started
-        result = (self._action, duration) if 0 < duration <= MOTION_TIMEOUT else None
-        self.reset()
-        return result
 
 
 class CalibrationError(NiceApiError):
@@ -145,7 +83,7 @@ class CalibrationRun:
                     deadline = started + MOTION_TIMEOUT
             elif status == finished and started is not None:
                 elapsed = timestamp - started
-                if elapsed <= 0:
+                if elapsed <= 0 or elapsed > MOTION_TIMEOUT:
                     raise CalibrationError("Invalid movement timing")
                 return elapsed
             elif started is not None or status != ("closed" if moving == "opening" else "open"):

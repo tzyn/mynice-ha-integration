@@ -81,6 +81,7 @@ def _install_stubs() -> None:
     mods["homeassistant.config_entries"].ConfigEntry = MagicMock()
     mods["homeassistant.const"].Platform = MagicMock()
     mods["homeassistant.const"].UnitOfTime = type("UnitOfTime", (), {"SECONDS": "s"})
+    mods["homeassistant.const"].PERCENTAGE = "%"
     mods["homeassistant.core"].HomeAssistant = MagicMock()
     mods["homeassistant.core"].callback = lambda function: function
     mods["homeassistant.exceptions"].HomeAssistantError = HomeAssistantError

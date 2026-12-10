@@ -19,11 +19,9 @@ from .const import (
     SIGNAL_STATE,
 )
 from .coordinator import NiceHub
-from .position import MAX_OPENING_TIME, valid_opening_time
+from .position import valid_opening_time
 
 _LOGGER = logging.getLogger(__name__)
-CALIBRATION_ACTIONS = ("full_open", "partial_open_1", "partial_open_2", "partial_open_3")
-
 DIAGNOSTIC_KEYS = (
     "local_ip",
     "t4_capabilities",
@@ -72,13 +70,27 @@ async def async_setup_entry(
 ) -> None:
     """Set up connection and diagnostic sensors for each accessory."""
     hub: NiceHub = hass.data[DOMAIN][entry.entry_id]
+    automation_doors = {
+        door["automation_id"]: door
+        for door in hub.doors if door.get("mac") and door.get("creds")
+    }
+    obsolete_times = {
+        f"{DOMAIN}_{automation_id}_calibration_{action}"
+        for automation_id in automation_doors
+        for action in ("full_open", "partial_open_1", "partial_open_2", "partial_open_3")
+    }
     registry = er.async_get(hass)
     for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
         if (
             registered.domain == "sensor"
             and registered.platform == DOMAIN
-            and registered.unique_id.startswith(f"{DOMAIN}_")
-            and registered.unique_id.endswith("_last_status_received")
+            and (
+                registered.unique_id in obsolete_times
+                or (
+                    registered.unique_id.startswith(f"{DOMAIN}_")
+                    and registered.unique_id.endswith("_last_status_received")
+                )
+            )
         ):
             registry.async_remove(registered.entity_id)
     doors = {door["mac"]: door for door in hub.doors if door.get("mac") and door.get("creds")}
@@ -90,10 +102,6 @@ async def async_setup_entry(
             *(NiceDiagnosticSensor(hub, mac, key) for key in DIAGNOSTIC_KEYS),
         )
     )
-    automation_doors = {
-        door["automation_id"]: door
-        for door in hub.doors if door.get("mac") and door.get("creds")
-    }
     async_add_entities(NicePositionEstimateSensor(hub, door) for door in automation_doors.values())
     async_add_entities(
         entity
@@ -101,7 +109,7 @@ async def async_setup_entry(
         for entity in (
             NiceReportedGateStatusSensor(hub, door),
             NiceCalibrationStatusSensor(hub, door),
-            *(NiceCalibrationTimeSensor(hub, door, action) for action in CALIBRATION_ACTIONS),
+            NiceCalibrationTimeSensor(hub, door),
         )
     )
 
@@ -222,12 +230,11 @@ class NiceCalibrationTimeSensor(RestoreSensor):
     _attr_native_unit_of_measurement = UnitOfTime.SECONDS
     _attr_suggested_display_precision = 1
 
-    def __init__(self, hub: NiceHub, door: dict, action: str) -> None:
+    def __init__(self, hub: NiceHub, door: dict) -> None:
         self._hub = hub
         self._automation_id = door["automation_id"]
-        self._action = action
-        self._attr_translation_key = f"calibration_{action}"
-        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_calibration_{action}"
+        self._attr_translation_key = "calibration_full_reference"
+        self._attr_unique_id = f"{DOMAIN}_{self._automation_id}_calibration_full_reference"
         self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, door["mac"])})
 
     async def async_added_to_hass(self) -> None:
@@ -235,8 +242,8 @@ class NiceCalibrationTimeSensor(RestoreSensor):
         data = await self.async_get_last_sensor_data()
         if data is not None and data.native_value is not None:
             value = data.native_value
-            if isinstance(value, (int, float)) and 0 < value <= MAX_OPENING_TIME and valid_opening_time(value):
-                self._hub.restore_calibration_time(self._automation_id, self._action, float(value))
+            if isinstance(value, (int, float)) and valid_opening_time(value):
+                self._hub.restore_calibration_time(self._automation_id, float(value))
             else:
                 _LOGGER.warning("Nice: invalid saved calibration time for automation %s", self._automation_id)
         self.async_on_remove(
@@ -251,7 +258,7 @@ class NiceCalibrationTimeSensor(RestoreSensor):
 
     @property
     def native_value(self) -> float | None:
-        return self._hub.calibration_time_for(self._automation_id, self._action)
+        return self._hub.calibration_time_for(self._automation_id)
 
 
 class NiceConnectionEntity(SensorEntity):

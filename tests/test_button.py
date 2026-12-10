@@ -73,7 +73,7 @@ class ReconnectButtonTests(unittest.IsolatedAsyncioTestCase):
         await select.async_setup_entry(
             hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
         )
-        self.assertEqual(len(added), 2)
+        self.assertEqual(len(added), 1)
         entity = next(entity for entity in added if isinstance(entity, select.NiceCommandSelect))
         self.assertEqual(entity._attr_unique_id, "mynice_42_command")
         self.assertEqual(entity._attr_device_info["identifiers"], {(const.DOMAIN, "A")})

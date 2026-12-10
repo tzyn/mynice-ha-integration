@@ -41,15 +41,6 @@
       "calibrate": {"name": "Calibrate gate states"}
     },
     "select": {
-      "calibration_partial": {
-        "name": "Partial opening for calibration",
-        "state": {
-          "all": "All supported",
-          "partial_open_1": "Partial open 1",
-          "partial_open_2": "Partial open 2",
-          "partial_open_3": "Partial open 3"
-        }
-      },
       "command": {
         "name": "Command",
         "state": {
@@ -75,7 +66,7 @@
       }
     },
     "number": {
-      "minimum_opening_time": {"name": "Minimum full opening time"}
+      "opening_threshold": {"name": "Full opening threshold"}
     },
     "sensor": {
       "reported_gate_status": {
@@ -98,10 +89,7 @@
           "failed": "Failed"
         }
       },
-      "calibration_full_open": {"name": "Calibrated full opening time"},
-      "calibration_partial_open_1": {"name": "Calibrated partial opening 1 time"},
-      "calibration_partial_open_2": {"name": "Calibrated partial opening 2 time"},
-      "calibration_partial_open_3": {"name": "Calibrated partial opening 3 time"},
+      "calibration_full_reference": {"name": "Calibrated full opening time"},
       "estimated_gate_state": {
         "name": "Estimated gate state",
         "state": {

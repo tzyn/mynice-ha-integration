@@ -388,6 +388,8 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         hub = make_hub([door], host="127.0.0.1")
         self.start(hub)
         await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
+        await wait_for(lambda: hub.state_for(12345) == "closed")
+        hub.restore_calibration_time(12345, 600)
         self.assertIsNone(hub.position_estimate_for(12345))
         hub.select_command(door, "partial_open_1")
         await hub.async_execute_command(door)
@@ -400,6 +402,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await self.local.push("closed")
         await wait_for(lambda: hub.state_for(12345) == "closed")
         self.assertIsNone(hub.position_estimate_for(12345))
+        hub._set_calibration_time(12345, 0.000000001)
         await hub.async_door_action(door, "open")
         await wait_for(lambda: self.local.changes == ["t4:MDA1", "open"])
         await self.local.push("opening")
@@ -408,7 +411,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: hub.position_estimate_for(12345) == "fully_open")
 
     async def test_calibration_over_live_fake_session(self):
-        self.local.t4_mask = "22"
+        self.local.t4_mask = "0"
         door = make_door(self.local)
         hub = make_hub([door], host="127.0.0.1")
         hub.hass.async_create_task.side_effect = lambda coro, name: asyncio.create_task(coro)
@@ -422,13 +425,10 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await wait_for(lambda: self.local.changes == ["open", "close"])
         await self.local.push("closing")
         await self.local.push("closed")
-        await wait_for(lambda: self.local.changes == ["open", "close", "t4:MDA1"])
-        await self.local.push("opening")
-        await self.local.push("open")
         await asyncio.wait_for(task, 2)
         self.assertEqual(hub.calibration_status_for(12345), "completed")
-        self.assertGreater(hub.calibration_time_for(12345, "full_open"), 0)
-        self.assertGreater(hub.calibration_time_for(12345, "partial_open_1"), 0)
+        self.assertGreater(hub.calibration_time_for(12345), 0)
+        self.assertEqual(self.local.changes, ["open", "close"])
 
     async def test_obstruction_values_are_routed_only_to_matching_devices(self):
         first = make_door(self.local)

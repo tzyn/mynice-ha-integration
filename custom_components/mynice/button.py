@@ -121,7 +121,6 @@ class NiceCalibrationButton(ButtonEntity):
     async def async_added_to_hass(self) -> None:
         automation_id = self._door["automation_id"]
         for signal in (
-            SIGNAL_T4.format(self._hub.entry.entry_id),
             SIGNAL_AVAILABLE.format(automation_id),
             SIGNAL_STATE.format(automation_id),
             SIGNAL_OBSTRUCTION.format(automation_id),

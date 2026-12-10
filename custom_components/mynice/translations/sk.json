@@ -41,15 +41,6 @@
       "calibrate": {"name": "Kalibrovať stavy brány"}
     },
     "select": {
-      "calibration_partial": {
-        "name": "Čiastočné otvorenie na kalibráciu",
-        "state": {
-          "all": "Všetky podporované",
-          "partial_open_1": "Čiastočné otvorenie 1",
-          "partial_open_2": "Čiastočné otvorenie 2",
-          "partial_open_3": "Čiastočné otvorenie 3"
-        }
-      },
       "command": {
         "name": "Príkaz",
         "state": {
@@ -75,7 +66,7 @@
       }
     },
     "number": {
-      "minimum_opening_time": {"name": "Minimálny čas úplného otvorenia"}
+      "opening_threshold": {"name": "Prah úplného otvorenia"}
     },
     "sensor": {
       "reported_gate_status": {
@@ -98,10 +89,7 @@
           "failed": "Zlyhala"
         }
       },
-      "calibration_full_open": {"name": "Kalibrovaný čas úplného otvorenia"},
-      "calibration_partial_open_1": {"name": "Kalibrovaný čas čiastočného otvorenia 1"},
-      "calibration_partial_open_2": {"name": "Kalibrovaný čas čiastočného otvorenia 2"},
-      "calibration_partial_open_3": {"name": "Kalibrovaný čas čiastočného otvorenia 3"},
+      "calibration_full_reference": {"name": "Kalibrovaný čas úplného otvorenia"},
       "estimated_gate_state": {
         "name": "Odhadovaný stav brány",
         "state": {

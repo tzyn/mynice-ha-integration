@@ -1,4 +1,4 @@
-"""Tests for command-based gate-state estimates."""
+"""Tests for timing-based gate-state estimates."""
 from __future__ import annotations
 
 import sys
@@ -8,212 +8,212 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _loader import HomeAssistantError, api, const, coordinator, dispatch, number, position, sensor  # noqa: E402
+from _loader import HomeAssistantError, api, const, coordinator, number, position, select, sensor  # noqa: E402
 
 
 class PositionEstimateTests(unittest.TestCase):
     def setUp(self):
         self.estimate = position.GatePositionEstimate()
 
-    def test_requires_command_and_observed_movement(self):
-        for status in ("closed", "opening", "open", "stopped"):
-            self.estimate.update(status, 1)
-            self.assertIsNone(self.estimate.value)
-        generation = self.estimate.begin("full", 2, False)
-        self.estimate.finish(generation, True)
-        self.estimate.update("open", 3)
-        self.assertIsNone(self.estimate.value)
-        self.estimate.update("opening", 4)
-        self.estimate.update("open", 5)
-        self.assertEqual(self.estimate.value, "fully_open")
-        self.estimate.update("closing", 6)
-        self.assertIsNone(self.estimate.value)
+    def cycle(self, duration):
+        self.estimate.update("closed", 0, False)
+        self.estimate.update("opening", 1, False)
+        self.estimate.update("open", 1 + duration, False)
 
-    def test_partial_and_optional_full_time(self):
-        self.estimate.set_minimum_opening_time(10)
-        for target, duration, status, expected in (
-            ("full", 9, "open", None),
-            ("full", 10, "open", "fully_open"),
-            ("full", 11, "stopped", None),
-            ("partial", 1, "stopped", None),
-            ("partial", 1, "open", "partially_open"),
-        ):
-            generation = self.estimate.begin(target, 0, False)
-            self.estimate.finish(generation, True)
-            self.estimate.update("opening", 1)
-            self.estimate.update(status, 1 + duration)
+    def test_requires_calibration_and_observed_closed_to_open(self):
+        self.cycle(20)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.set_reference(20)
+        self.estimate.update("opening", 30, False)
+        self.estimate.update("open", 50, False)
+        self.assertIsNone(self.estimate.value)
+        self.cycle(20)
+        self.assertEqual(self.estimate.value, "fully_open")
+
+    def test_default_and_adjusted_threshold_boundaries(self):
+        self.estimate.set_reference(20)
+        for duration, expected in ((18.99, "partially_open"), (19, "fully_open"),
+                                   (20, "fully_open"), (21, "fully_open")):
+            self.cycle(duration)
             self.assertEqual(self.estimate.value, expected)
+        self.estimate.set_threshold(80)
+        for duration, expected in ((15.99, "partially_open"), (16, "fully_open")):
+            self.cycle(duration)
+            self.assertEqual(self.estimate.value, expected)
+        for invalid in (0, 101, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                self.estimate.set_threshold(invalid)
 
-    def test_interruption_failure_and_stale_command_clear_estimate(self):
-        for interrupt in ("obstruction", "closing", "stop", "disconnect", "timeout"):
-            estimate = position.GatePositionEstimate()
-            generation = estimate.begin("full", 0, False)
-            estimate.finish(generation, True)
-            if interrupt != "timeout":
-                estimate.update("opening", 1)
+    def test_interruption_and_missing_events_remain_unknown(self):
+        self.estimate.set_reference(20)
+        for interrupt in ("stopped", "closing", "closed", "stopping"):
+            self.estimate.update("closed", 0, False)
+            self.estimate.update("opening", 1, False)
+            self.estimate.update(interrupt, 3, False)
+            self.estimate.update("open", 10, False)
+            self.assertIsNone(self.estimate.value, interrupt)
+        for interrupt in ("obstruction", "disconnect"):
+            self.estimate.update("closed", 0, False)
+            self.estimate.update("opening", 1, False)
             if interrupt == "obstruction":
-                estimate.obstruction(True)
-            elif interrupt == "closing":
-                estimate.update("closing", 2)
-            elif interrupt == "stop":
-                estimate.begin(None, 2, False)
-            elif interrupt == "disconnect":
-                estimate.reset()
+                self.estimate.update("opening", 2, True)
             else:
-                estimate.update("opening", position.START_TIMEOUT + 1)
-            estimate.update("open", 10)
-            self.assertIsNone(estimate.value, interrupt)
-
-    def test_events_during_send_and_overlapping_commands(self):
-        first = self.estimate.begin("full", 0, False)
-        self.estimate.update("opening", 1)
-        self.estimate.update("open", 2)
+                self.estimate.reset()
+            self.estimate.update("open", 10, False)
+            self.assertIsNone(self.estimate.value, interrupt)
+        self.cycle(601)
         self.assertIsNone(self.estimate.value)
-        self.estimate.finish(first, True)
+
+    def test_events_during_send_require_success_and_preserve_first_open_time(self):
+        self.estimate.set_reference(20)
+        self.estimate.update("closed", 0, False)
+        generation = self.estimate.begin_command()
+        self.estimate.update("opening", 1, False)
+        self.estimate.update("open", 10, False)
+        self.estimate.update("open", 30, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.finish_command(generation, True)
+        self.assertEqual(self.estimate.value, "partially_open")
+        self.estimate.update("closed", 31, False)
+        generation = self.estimate.begin_command()
+        self.estimate.update("opening", 32, False)
+        self.estimate.update("open", 52, False)
+        self.estimate.finish_command(generation, False)
+        self.assertIsNone(self.estimate.value)
+
+    def test_old_command_completion_cannot_override_new_command(self):
+        self.estimate.set_reference(20)
+        self.estimate.update("closed", 0, False)
+        first = self.estimate.begin_command()
+        second = self.estimate.begin_command()
+        self.estimate.finish_command(first, False)
+        self.estimate.update("opening", 1, False)
+        self.estimate.update("open", 21, False)
+        self.estimate.finish_command(second, True)
         self.assertEqual(self.estimate.value, "fully_open")
-        first = self.estimate.begin("full", 3, False)
-        second = self.estimate.begin("partial", 4, False)
-        self.estimate.finish(first, False)
-        self.estimate.update("opening", 5)
-        self.estimate.update("open", 6)
-        self.estimate.finish(second, True)
-        self.assertEqual(self.estimate.value, "partially_open")
-        failed = self.estimate.begin("full", 7, False)
-        self.estimate.update("opening", 8)
-        self.estimate.update("open", 9)
-        self.estimate.finish(failed, False)
-        self.assertIsNone(self.estimate.value)
 
-    def test_stopped_invalidates_partial_estimate_and_pending_command(self):
-        generation = self.estimate.begin("partial", 0, False)
-        self.estimate.finish(generation, True)
-        self.estimate.update("opening", 1)
-        self.estimate.update("open", 2)
-        self.assertEqual(self.estimate.value, "partially_open")
-        self.estimate.update("stopped", 3)
-        self.assertIsNone(self.estimate.value)
-        generation = self.estimate.begin("partial", 4, False)
-        self.estimate.finish(generation, True)
-        self.estimate.update("stopped", 5)
-        self.estimate.update("opening", 6)
-        self.estimate.update("open", 7)
-        self.assertIsNone(self.estimate.value)
+    def test_reference_and_threshold_changes_keep_observed_closed_state(self):
+        self.estimate.update("closed", 0, False)
+        self.estimate.set_reference(20)
+        self.estimate.set_threshold(95)
+        self.estimate.update("opening", 1, False)
+        self.estimate.update("open", 20, False)
+        self.assertEqual(self.estimate.value, "fully_open")
 
-    def test_repeated_terminal_does_not_extend_opening_time(self):
-        self.estimate.set_minimum_opening_time(10)
-        generation = self.estimate.begin("full", 0, False)
-        self.estimate.update("opening", 1)
-        self.estimate.update("open", 5)
-        self.estimate.update("open", 15)
-        self.estimate.finish(generation, True)
+    def test_calibration_updates_and_disconnect_clear_estimate(self):
+        self.estimate.set_reference(20)
+        self.cycle(20)
+        self.estimate.set_reference(25)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.update("open", 40, False)
+        self.assertIsNone(self.estimate.value)
+        self.estimate.reset()
+        self.estimate.update("opening", 50, False)
+        self.estimate.update("open", 70, False)
         self.assertIsNone(self.estimate.value)
 
 
 class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
-    async def test_calibration_setup_restore_and_validation(self):
+    async def test_obsolete_calibration_entities_are_removed_without_reusing_old_reference(self):
+        hub = MagicMock()
+        hub.doors = [{"mac": "A", "automation_id": 1, "creds": {"user": "u"}}]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        entry = MagicMock(entry_id="entry")
+        for module, domain, old_ids in (
+            (number, "number", ["mynice_1_minimum_opening_time"]),
+            (select, "select", ["mynice_1_calibration_partial"]),
+            (sensor, "sensor", ["mynice_1_calibration_full_open",
+                                "mynice_1_calibration_partial_open_1",
+                                "mynice_1_calibration_partial_open_2",
+                                "mynice_1_calibration_partial_open_3"]),
+        ):
+            with self.subTest(domain=domain):
+                registry = MagicMock()
+                entries = [
+                    MagicMock(domain=domain, platform=const.DOMAIN, unique_id=unique_id,
+                              entity_id=f"{domain}.{unique_id}")
+                    for unique_id in old_ids
+                ] + [MagicMock(domain=domain, platform="other", unique_id=old_ids[0],
+                               entity_id=f"{domain}.keep")]
+                with patch.object(module.er, "async_get", return_value=registry), patch.object(
+                    module.er, "async_entries_for_config_entry", return_value=entries
+                ):
+                    added = []
+                    await module.async_setup_entry(hass, entry, lambda entities: added.extend(entities))
+                self.assertEqual(
+                    {call.args[0] for call in registry.async_remove.call_args_list},
+                    {f"{domain}.{unique_id}" for unique_id in old_ids},
+                )
+                if module is sensor:
+                    references = [entity for entity in added if isinstance(entity, sensor.NiceCalibrationTimeSensor)]
+                    self.assertEqual(references[0]._attr_unique_id, "mynice_1_calibration_full_reference")
+                    hub.restore_calibration_time.assert_not_called()
+
+    async def test_threshold_setup_restore_and_validation(self):
         door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
         hub = MagicMock()
-        hub.doors = [door, door, {"mac": "B", "automation_id": 2, "creds": None}]
+        hub.doors = [door, door]
         hass = MagicMock()
         hass.data = {const.DOMAIN: {"entry": hub}}
         added = []
-        await number.async_setup_entry(
-            hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
-        )
+        await number.async_setup_entry(hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities))
         self.assertEqual(len(added), 1)
         entity = added[0]
-        self.assertEqual(entity._attr_unique_id, "mynice_1_minimum_opening_time")
-        self.assertEqual(entity._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
-        entity.async_get_last_number_data = AsyncMock(return_value=SimpleNamespace(native_value=25.5))
+        self.assertEqual(entity._attr_native_value, 95)
+        self.assertEqual(entity._attr_native_unit_of_measurement, "%")
+        entity.async_get_last_number_data = AsyncMock(return_value=SimpleNamespace(native_value=90))
         entity.async_write_ha_state = MagicMock()
         await entity.async_added_to_hass()
-        hub.set_minimum_opening_time.assert_called_once_with(1, 25.5)
-        self.assertEqual(entity._attr_native_value, 25.5)
-        await entity.async_set_native_value(30)
-        self.assertEqual(entity._attr_native_value, 30)
-        hub.set_minimum_opening_time.assert_called_with(1, 30)
-        for invalid in (-1, 601, float("nan"), float("inf")):
+        hub.set_opening_threshold.assert_called_once_with(1, 90)
+        await entity.async_set_native_value(95)
+        hub.set_opening_threshold.assert_called_with(1, 95)
+        for invalid in (0, 101, float("nan"), float("inf")):
             with self.assertRaises(HomeAssistantError):
                 await entity.async_set_native_value(invalid)
-        self.assertEqual(entity._attr_native_value, 30)
-        await entity.async_set_native_value(0)
-        self.assertEqual(entity._attr_native_value, 0)
+        self.assertEqual(entity._attr_native_value, 95)
 
-    async def test_sensor_reads_hub_and_subscribes(self):
-        hub = MagicMock()
-        door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
-        hub.doors = [door, door]
-        hub.available_for.return_value = True
-        hub.position_estimate_for.return_value = None
-        hass = MagicMock()
-        hass.data = {const.DOMAIN: {"entry": hub}}
-        added = []
-        await sensor.async_setup_entry(
-            hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
-        )
-        estimates = [entity for entity in added if isinstance(entity, sensor.NicePositionEstimateSensor)]
-        self.assertEqual(len(estimates), 1)
-        entity = estimates[0]
-        self.assertEqual(entity._attr_unique_id, "mynice_1_estimated_gate_state")
-        entity.hass = hass
-        entity.async_on_remove = MagicMock()
-        entity.async_write_ha_state = MagicMock()
-        with patch.object(sensor, "async_dispatcher_connect") as connect:
-            await entity.async_added_to_hass()
-            self.assertEqual([call.args[1] for call in connect.call_args_list], [
-                const.SIGNAL_POSITION_ESTIMATE.format(1), const.SIGNAL_AVAILABLE.format(1)
-            ])
-            self.assertIsNone(entity.native_value)
-            hub.position_estimate_for.return_value = "partially_open"
-            connect.call_args_list[0].args[2]()
-            self.assertEqual(entity.native_value, "partially_open")
-            hub.available_for.return_value = False
-            connect.call_args_list[1].args[2](False)
-            self.assertFalse(entity.available)
-            self.assertEqual(entity.async_write_ha_state.call_count, 2)
-
-    async def test_hub_tracks_independently_and_invalidates_on_disconnect(self):
-        doors = [
-            {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}},
-            {"mac": "A", "device_id": "2", "automation_id": 2, "creds": {"user": "u"}},
-        ]
-        hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, doors)
-        hub._client = MagicMock()
-        hub._client.connected = True
-        hub._client.has_session.return_value = True
-        hub._client.send_change = AsyncMock()
-        hub._client.send_t4_change = AsyncMock()
-        hub._t4_allowed["A"] = {"2": 1 << 5}
-        await hub.async_door_action(doors[0], "open")
-        await hub.async_t4_action(doors[1], "partial_open_1")
-        hub._publish("A", {"1": "opening", "2": "opening"})
-        hub._publish("A", {"1": "open", "2": "open"})
-        self.assertEqual(hub.position_estimate_for(1), "fully_open")
-        self.assertEqual(hub.position_estimate_for(2), "partially_open")
-        dispatch.assert_any_call(hub.hass, const.SIGNAL_POSITION_ESTIMATE.format(1))
-        hub._client.send_change.side_effect = api.NiceApiError("send failed")
-        with self.assertRaises(api.NiceApiError):
-            await hub.async_door_action(doors[0], "open")
-        self.assertIsNone(hub.position_estimate_for(1))
-        self.assertEqual(hub.position_estimate_for(2), "partially_open")
-        hub._set_available("A", False)
-        self.assertIsNone(hub.position_estimate_for(1))
-        self.assertIsNone(hub.position_estimate_for(2))
-
-    async def test_remote_open_stop_and_non_motion_command(self):
+    async def test_hub_classifies_remote_and_home_assistant_events(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
         hub = coordinator.NiceHub(MagicMock(), MagicMock(), None, [door])
         hub._client = MagicMock()
         hub._client.connected = True
         hub._client.has_session.return_value = True
         hub._client.send_change = AsyncMock()
-        hub._client.send_t4_change = AsyncMock()
-        hub._t4_allowed["A"] = {"1": (1 << 3) | (1 << 17)}
-        await hub.async_t4_action(door, "remote_open")
-        hub._publish("A", {"1": "opening"})
-        hub._publish("A", {"1": "open"})
-        self.assertEqual(hub.position_estimate_for(1), "fully_open")
-        await hub.async_t4_action(door, "courtesy_light_timer")
-        self.assertEqual(hub.position_estimate_for(1), "fully_open")
-        await hub.async_door_action(door, "stop")
-        self.assertIsNone(hub.position_estimate_for(1))
+        hub._set_available("A", True)
+        hub.restore_calibration_time(1, 20)
+        clock = [0.0]
+        with patch.object(coordinator, "monotonic", side_effect=lambda: clock[0]):
+            hub._publish("A", {"1": "closed"})
+            hub._publish("A", {"1": "opening"})
+            clock[0] = 10
+            hub._publish("A", {"1": "open"})
+            self.assertEqual(hub.position_estimate_for(1), "partially_open")
+            hub._publish("A", {"1": "closed"})
+            await hub.async_door_action(door, "open")
+            clock[0] = 11
+            hub._publish("A", {"1": "opening"})
+            clock[0] = 30
+            hub._publish("A", {"1": "open"})
+            self.assertEqual(hub.position_estimate_for(1), "fully_open")
+            self.assertEqual(hub.calibration_time_for(1), 20)
+            hub._publish("A", {"1": "closed"})
+            hub._client.send_change.side_effect = api.NiceApiError("failed")
+            with self.assertRaises(api.NiceApiError):
+                await hub.async_door_action(door, "open")
+            hub._publish("A", {"1": "opening"})
+            hub._publish("A", {"1": "open"})
+            self.assertIsNone(hub.position_estimate_for(1))
+            hub._set_available("A", False)
+            self.assertIsNone(hub.position_estimate_for(1))
+
+    async def test_estimate_sensor_subscribes_to_updates(self):
+        hub = MagicMock()
+        entity = sensor.NicePositionEstimateSensor(hub, {"mac": "A", "automation_id": 1})
+        entity.hass = MagicMock()
+        entity.async_on_remove = MagicMock()
+        with patch.object(sensor, "async_dispatcher_connect") as connect:
+            await entity.async_added_to_hass()
+        self.assertEqual([call.args[1] for call in connect.call_args_list], [
+            const.SIGNAL_POSITION_ESTIMATE.format(1), const.SIGNAL_AVAILABLE.format(1)
+        ])
