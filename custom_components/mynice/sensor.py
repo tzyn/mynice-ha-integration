@@ -194,7 +194,7 @@ class NiceCalibrationStatusSensor(SensorEntity):
     _attr_translation_key = "calibration_status"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["idle", "running", "completed", "failed", "invalid"]
+    _attr_options = ["uncalibrated", "valid", "invalid", "running"]
 
     def __init__(self, hub: NiceHub, door: dict) -> None:
         self._hub = hub

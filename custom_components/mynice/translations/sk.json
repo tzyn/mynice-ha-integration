@@ -83,11 +83,10 @@
       "calibration_status": {
         "name": "Stav kalibrácie",
         "state": {
-          "idle": "Nečinná",
-          "running": "Prebieha",
-          "completed": "Dokončená",
-          "failed": "Zlyhala",
-          "invalid": "Neplatná"
+          "uncalibrated": "Nekalibrovaná",
+          "valid": "Platná",
+          "invalid": "Neplatná",
+          "running": "Prebieha"
         }
       },
       "calibration_full_opening_time": {"name": "Čas úplného otvorenia (kalibrovaný)"},

@@ -151,9 +151,11 @@ to measure it. Only a completely successful calibration replaces the previous
 times; ordinary movements do not change them. Closing time is informational and
 does not affect the current open-state estimate.
 
-**Calibration status** shows the current session's calibration activity and
-normally returns to **Idle** after a restart. Idle does not mean the saved
-calibration was lost; check the calibrated opening time to confirm it was restored.
+**Calibration status** is **Uncalibrated** without a saved opening time,
+**Valid** with a usable opening time, **Invalid** if validation failed, and
+**Running** during calibration. After a restart it reflects the restored
+calibration. If calibration is interrupted, the previous validity is retained
+and details are shown in the error attribute for the current session and in the log.
 
 After a standard full-open command from Home Assistant while closed, the
 integration checks the opening and closing times if both calibrated times are

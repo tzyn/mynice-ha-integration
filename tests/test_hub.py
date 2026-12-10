@@ -426,7 +426,7 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         await self.local.push("closing")
         await self.local.push("closed")
         await asyncio.wait_for(task, 2)
-        self.assertEqual(hub.calibration_status_for(12345), "completed")
+        self.assertEqual(hub.calibration_status_for(12345), "valid")
         self.assertGreater(hub.calibration_time_for(12345), 0)
         self.assertEqual(hub.position_estimate_for(12345), "closed")
         self.assertEqual(self.local.changes, ["open", "close"])

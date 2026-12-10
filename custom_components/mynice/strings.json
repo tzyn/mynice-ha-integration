@@ -83,11 +83,10 @@
       "calibration_status": {
         "name": "Calibration status",
         "state": {
-          "idle": "Idle",
-          "running": "Running",
-          "completed": "Completed",
-          "failed": "Failed",
-          "invalid": "Invalid"
+          "uncalibrated": "Uncalibrated",
+          "valid": "Valid",
+          "invalid": "Invalid",
+          "running": "Running"
         }
       },
       "calibration_full_opening_time": {"name": "Full opening time (calibrated)"},

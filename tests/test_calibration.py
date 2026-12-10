@@ -40,6 +40,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def start(self):
         await self.hub.async_start_calibration(self.door)
+        self.assertEqual(self.hub.calibration_status_for(1), "running")
         return self.hub._calibration_tasks[1]
 
     async def test_full_calibration_opens_and_closes_without_t4(self):
@@ -60,7 +61,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(task, 2)
         self.assertEqual(commands, ["open", "close"])
         self.hub._client.send_t4_change.assert_not_awaited()
-        self.assertEqual(self.hub.calibration_status_for(1), "completed")
+        self.assertEqual(self.hub.calibration_status_for(1), "valid")
         self.assertEqual(self.hub.calibration_time_for(1), 10)
         self.assertEqual(self.hub.calibration_closing_time_for(1), 15)
         self.hub.restore_calibration_closing_time(1, 25)
@@ -107,6 +108,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
             new=AsyncMock(side_effect=calibration.CalibrationError("interrupted")),
         ):
             await restarted.async_start_calibration(self.door)
+            self.assertEqual(restarted.calibration_status_for(1), "running")
             await asyncio.wait_for(restarted._calibration_tasks[1], 2)
         self.assertEqual(restarted.calibration_status_for(1), "invalid")
         self.assertIsNone(restarted.position_estimate_for(1))
@@ -114,7 +116,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.hub, "_calibration_move", new=AsyncMock(side_effect=[25, 45])):
             task = await self.start()
             await asyncio.wait_for(task, 2)
-        self.assertEqual(self.hub.calibration_status_for(1), "completed")
+        self.assertEqual(self.hub.calibration_status_for(1), "valid")
         self.assertEqual(self.hub.calibration_time_for(1), 25)
         self.assertEqual(self.hub.calibration_closing_time_for(1), 45)
         self.assertEqual(self.hub.position_estimate_for(1), "closed")
@@ -122,11 +124,11 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         restored = coordinator.NiceHub(self.hub.hass, self.hub.entry, None, [self.door])
         restored.restore_calibration_time(1, 25)
         restored._publish("A", {"1": "closed"})
-        self.assertEqual(restored.calibration_status_for(1), "idle")
+        self.assertEqual(restored.calibration_status_for(1), "valid")
         self.assertEqual(restored.position_estimate_for(1), "closed")
 
     async def test_validation_threshold_and_explicit_close(self):
-        for opening, closing, expected in ((19, 42, "idle"), (21.1, 40, "invalid"),
+        for opening, closing, expected in ((19, 42, "valid"), (21.1, 40, "invalid"),
                                            (20, 37.9, "invalid")):
             with self.subTest(opening=opening, closing=closing):
                 self.setUp()
@@ -203,7 +205,7 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                         with self.assertRaises(api.NiceApiError):
                             await self.hub.async_door_action(self.door, "open")
                 self.assertEqual(
-                    self.hub.calibration_status_for(1), "invalid" if succeeds else "idle"
+                    self.hub.calibration_status_for(1), "invalid" if succeeds else "valid"
                 )
                 self.assertFalse(self.hub._validation_runs)
 
@@ -277,7 +279,8 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(task, 2)
                 self.assertEqual(commands, ["open", "stop"] if interruption in ("stop", "other_device")
                                  else ["open"])
-                self.assertEqual(self.hub.calibration_status_for(1), "failed")
+                self.assertEqual(self.hub.calibration_status_for(1), "valid")
+                self.assertIsNotNone(self.hub.calibration_error_for(1))
                 self.assertEqual(self.hub.calibration_time_for(1), 12)
 
     async def test_failure_during_closing_preserves_reference(self):
@@ -290,7 +293,8 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         self.hub._client.send_change.side_effect = change
         task = await self.start()
         await asyncio.wait_for(task, 2)
-        self.assertEqual(self.hub.calibration_status_for(1), "failed")
+        self.assertEqual(self.hub.calibration_status_for(1), "valid")
+        self.assertIsNotNone(self.hub.calibration_error_for(1))
         self.assertEqual(self.hub.calibration_time_for(1), 12)
         self.assertEqual(self.hub.calibration_closing_time_for(1), 18)
 
@@ -309,7 +313,8 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(calibration, "START_TIMEOUT", 0.02):
                     task = await self.start()
                     await asyncio.wait_for(task, 2)
-                self.assertEqual(self.hub.calibration_status_for(1), "failed")
+                self.assertEqual(self.hub.calibration_status_for(1), "uncalibrated")
+                self.assertIsNotNone(self.hub.calibration_error_for(1))
                 self.assertEqual(self.hub._client.send_change.await_count, 1)
 
     async def test_pending_send_interruption_and_timeout(self):
@@ -329,7 +334,8 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
                     if interruption == "obstruction":
                         self.hub._publish_obstructions("A", {"1": True})
                     await asyncio.wait_for(task, 2)
-                self.assertEqual(self.hub.calibration_status_for(1), "failed")
+                self.assertEqual(self.hub.calibration_status_for(1), "uncalibrated")
+                self.assertIsNotNone(self.hub.calibration_error_for(1))
                 self.assertEqual(self.hub._client.send_change.await_count, 1)
 
     async def test_shutdown_cancels_active_calibration(self):
@@ -344,7 +350,8 @@ class CalibrationTests(unittest.IsolatedAsyncioTestCase):
         await self.start()
         await asyncio.wait_for(started.wait(), 2)
         await self.hub.async_stop()
-        self.assertEqual(self.hub.calibration_status_for(1), "failed")
+        self.assertEqual(self.hub.calibration_status_for(1), "uncalibrated")
+        self.assertIsNotNone(self.hub.calibration_error_for(1))
         self.assertFalse(self.hub._calibration_tasks)
 
 

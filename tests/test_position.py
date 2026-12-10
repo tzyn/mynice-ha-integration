@@ -265,12 +265,12 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(hub.position_estimate_for(1), "closed")
         self.assertEqual(hub.calibration_time_for(1), 20)
 
-    async def test_restoring_reference_after_closed_updates_estimate_while_status_is_idle(self):
+    async def test_restoring_reference_after_closed_updates_estimate_and_status(self):
         door = {"mac": "A", "device_id": "1", "automation_id": 1, "creds": {"user": "u"}}
         hub = coordinator.NiceHub(MagicMock(), MagicMock(data={}), None, [door])
         hub._set_available("A", True)
         hub._publish("A", {"1": "closed"})
-        self.assertEqual(hub.calibration_status_for(1), "idle")
+        self.assertEqual(hub.calibration_status_for(1), "uncalibrated")
         self.assertEqual(hub.position_estimate_for(1), "uncalibrated")
         entity = sensor.NiceCalibrationTimeSensor(hub, door)
         entity.hass = hub.hass
@@ -281,7 +281,7 @@ class PositionEntityTests(unittest.IsolatedAsyncioTestCase):
         ) as dispatch:
             await entity.async_added_to_hass()
         self.assertEqual(hub.position_estimate_for(1), "closed")
-        self.assertEqual(hub.calibration_status_for(1), "idle")
+        self.assertEqual(hub.calibration_status_for(1), "valid")
         dispatch.assert_any_call(hub.hass, const.SIGNAL_POSITION_ESTIMATE.format(1))
 
     async def test_missing_or_invalid_saved_reference_remains_uncalibrated(self):

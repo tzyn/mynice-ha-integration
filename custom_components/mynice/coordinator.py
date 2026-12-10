@@ -144,7 +144,6 @@ class NiceHub:
         self._position_estimates: dict[int, GatePositionEstimate] = {}
         self._calibration_runs: dict[int, CalibrationRun] = {}
         self._calibration_tasks: dict[int, asyncio.Task] = {}
-        self._calibration_status: dict[int, str] = {}
         self._calibration_errors: dict[int, str] = {}
         self._calibration_times: dict[int, float] = {}
         self._calibration_closing_times: dict[int, float] = {}
@@ -266,12 +265,11 @@ class NiceHub:
         async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
 
     def calibration_status_for(self, automation_id: int) -> str:
-        if (
-            str(automation_id) in self._invalid_calibrations
-            and self._calibration_status.get(automation_id) != "running"
-        ):
+        if automation_id in self._calibration_runs:
+            return "running"
+        if str(automation_id) in self._invalid_calibrations:
             return "invalid"
-        return self._calibration_status.get(automation_id, "idle")
+        return "valid" if automation_id in self._calibration_times else "uncalibrated"
 
     def calibration_error_for(self, automation_id: int) -> str | None:
         return self._calibration_errors.get(automation_id) or self._invalid_calibrations.get(
@@ -359,7 +357,6 @@ class NiceHub:
         self._validation_runs.pop(automation_id, None)
         run = CalibrationRun()
         self._calibration_runs[automation_id] = run
-        self._calibration_status[automation_id] = "running"
         self._calibration_errors.pop(automation_id, None)
         self._notify_calibration(door["mac"])
         self._calibration_tasks[automation_id] = self.hass.async_create_task(
@@ -379,7 +376,6 @@ class NiceHub:
                 del self._invalid_calibrations[str(automation_id)]
                 self._save_invalid_calibrations()
                 async_dispatcher_send(self.hass, SIGNAL_POSITION_ESTIMATE.format(automation_id))
-            self._calibration_status[automation_id] = "completed"
             succeeded = True
         except CalibrationError as err:
             self._calibration_errors[automation_id] = str(err)
@@ -389,7 +385,6 @@ class NiceHub:
             _LOGGER.warning("Nice: calibration failed for %s: %s", automation_id, err)
         finally:
             if not succeeded:
-                self._calibration_status[automation_id] = "failed"
                 self._calibration_errors.setdefault(automation_id, "Calibration interrupted")
             self._calibration_runs.pop(automation_id, None)
             self._calibration_tasks.pop(automation_id, None)
