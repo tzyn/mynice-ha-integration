@@ -199,6 +199,7 @@ class CredentialAndSilenceTests(unittest.IsolatedAsyncioTestCase):
         client.sessions = {"gate-mac": MagicMock()}
         client.read_frame = AsyncMock(return_value=None)
         client.send_status = AsyncMock()
+        client.send_info = AsyncMock()
         hub._client = client
         clock = iter([0.0, 0.0] + [coordinator.KEEPALIVE_INTERVAL * 3] * 50)
         with patch.object(coordinator, "monotonic", side_effect=lambda: next(clock)):
@@ -266,6 +267,66 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(api.NiceApiError):
             await hub.async_door_action({"mac": "unknown"}, "close")
         self.assertEqual(self.local.changes, ["open"])
+
+    async def test_selected_commands_require_capability_and_explicit_execution(self):
+        self.local.t4_mask = "22"
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        self.assertEqual(hub.command_options_for(door), ["open", "close", "stop"])
+        with self.assertRaises(api.NiceApiError):
+            hub.select_command(door, "partial_open_1")
+        with self.assertRaises(api.NiceApiError):
+            await hub.async_execute_command(door)
+        self.start(hub)
+        await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
+        self.assertEqual(hub.command_options_for(door),
+                         ["open", "close", "stop", "step_by_step", "partial_open_1"])
+        hub.select_command(door, "open")
+        self.assertEqual(self.local.changes, [])
+        await hub.async_execute_command(door)
+        await wait_for(lambda: self.local.changes == ["open"])
+        hub.select_command(door, "partial_open_1")
+        self.assertEqual(self.local.changes, ["open"])
+        await hub.async_execute_command(door)
+        await hub.async_execute_command(door)
+        await wait_for(lambda: self.local.changes == ["open", "t4:MDA1", "t4:MDA1"])
+        with self.assertRaises(api.NiceApiError):
+            await hub.async_t4_action(door, "partial_open_2")
+        hub._t4_allowed.clear()
+        hub._clear_unsupported_commands()
+        self.assertIsNone(hub.selected_command_for(door))
+        with self.assertRaises(api.NiceApiError):
+            await hub.async_execute_command(door)
+        hub.select_command(door, "stop")
+        hub._set_available(door["mac"], False)
+        with self.assertRaises(api.NiceApiError):
+            await hub.async_execute_command(door)
+
+    async def test_invalid_capabilities_leave_cover_usable(self):
+        self.local.t4_mask = "invalid"
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        with self.assertLogs(LOGGER, "WARNING") as logs:
+            self.start(hub)
+            await wait_for(lambda: any("T4 capabilities" in msg for msg in logs.output))
+        self.assertEqual(hub.command_options_for(door), ["open", "close", "stop"])
+        await hub.async_door_action(door, "open")
+        await wait_for(lambda: self.local.changes == ["open"])
+
+    async def test_invalid_updated_capabilities_clear_selected_t4_command(self):
+        self.local.t4_mask = "22"
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        self.start(hub)
+        await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
+        hub.select_command(door, "partial_open_1")
+        self.local.t4_mask = "invalid"
+        with self.assertLogs(LOGGER, "WARNING"):
+            for writer in self.local._writers:
+                writer.write(self.local._info("1"))
+                await writer.drain()
+            await wait_for(lambda: hub.selected_command_for(door) is None)
+        self.assertEqual(hub.command_options_for(door), ["open", "close", "stop"])
 
     async def test_falls_back_to_cloud_when_the_module_is_unreachable(self):
         hub = make_hub([make_door(self.cloud_mod)], host="127.0.0.1")

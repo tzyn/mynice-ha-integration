@@ -54,6 +54,18 @@ Each gate has a diagnostic sensor **Connection** on its device page: `local`, `c
 or `disconnected` (history shows when it changed). With debug logging for
 `custom_components.mynice`, every command is logged with the path it was sent on.
 
+### IT4WIFI controls
+
+The **Command** dropdown offers open, close and stop, plus supported routine T4
+actions advertised by the device, such as partial openings and step-by-step.
+Selecting an option does not send it: press **Execute command** to execute it.
+No command is selected after a reload; a T4 selection is cleared when support is
+lost. If capabilities are missing or invalid, only normal commands are offered.
+The existing cover controls are unchanged.
+
+T4 commands may behave differently on different controllers. Test only when the
+gate is visible and its path is clear.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home
