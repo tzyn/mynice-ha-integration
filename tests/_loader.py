@@ -18,7 +18,9 @@ PACKAGE = "mynice_under_test"
 _STUBS = (
     "homeassistant",
     "homeassistant.components",
+    "homeassistant.components.button",
     "homeassistant.components.cover",
+    "homeassistant.components.select",
     "homeassistant.components.sensor",
     "homeassistant.config_entries",
     "homeassistant.const",
@@ -39,6 +41,7 @@ class HomeAssistantError(Exception):
 
 def _install_stubs() -> None:
     mods = {name: ModuleType(name) for name in _STUBS}
+    mods["homeassistant.components.button"].ButtonEntity = type("ButtonEntity", (), {})
     mods["homeassistant.components.cover"].CoverEntity = type("CoverEntity", (), {})
     mods["homeassistant.components.cover"].CoverDeviceClass = type(
         "CoverDeviceClass", (), {"GATE": "gate", "GARAGE": "garage"}
@@ -47,6 +50,7 @@ def _install_stubs() -> None:
         "CoverEntityFeature", (), {"OPEN": 1, "CLOSE": 2, "STOP": 4}
     )
     mods["homeassistant.components.sensor"].SensorEntity = type("SensorEntity", (), {})
+    mods["homeassistant.components.select"].SelectEntity = type("SelectEntity", (), {})
     mods["homeassistant.components.sensor"].SensorDeviceClass = type(
         "SensorDeviceClass", (), {"ENUM": "enum"}
     )
@@ -87,3 +91,5 @@ api = _load("api")
 coordinator = _load("coordinator")
 cover = _load("cover")
 sensor = _load("sensor")
+button = _load("button")
+select = _load("select")

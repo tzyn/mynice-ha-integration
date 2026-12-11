@@ -50,6 +50,34 @@
     }
   },
   "entity": {
+    "button": {
+      "execute_command": {"name": "Execute command"}
+    },
+    "select": {
+      "command": {
+        "name": "Command",
+        "state": {
+          "open": "Open",
+          "close": "Close",
+          "stop": "Stop",
+          "step_by_step": "Step by step",
+          "remote_stop": "Stop as remote",
+          "remote_open": "Open as remote",
+          "remote_close": "Close as remote",
+          "partial_open_1": "Partial open 1",
+          "partial_open_2": "Partial open 2",
+          "partial_open_3": "Partial open 3",
+          "courtesy_light_timer": "Courtesy light timer",
+          "courtesy_light_toggle": "Toggle courtesy light",
+          "master_step_by_step": "Master door step by step",
+          "master_open": "Open master door",
+          "master_close": "Close master door",
+          "slave_step_by_step": "Slave door step by step",
+          "slave_open": "Open slave door",
+          "slave_close": "Close slave door"
+        }
+      }
+    },
     "sensor": {
       "connection": {
         "name": "Connection",

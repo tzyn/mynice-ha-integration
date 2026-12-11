@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable
 from time import monotonic
 
@@ -32,6 +33,7 @@ from .api import (
     NiceCloud,
     NiceSessionError,
     parse_door_statuses,
+    parse_t4_allowed,
     parse_error,
     raise_for_session_error,
 )
@@ -51,8 +53,12 @@ from .const import (
     RECONNECT_BACKOFF_MAX,
     CONNECT_REPLY_TIMEOUT,
     SIGNAL_AVAILABLE,
+    SIGNAL_COMMAND,
     SIGNAL_STATE,
+    SIGNAL_T4,
     STATUS_REPLY_TIMEOUT,
+    T4_ACTIONS,
+    DOOR_ACTIONS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -102,6 +108,8 @@ class NiceHub:
         self._last_mode: str | None = None  # last path that connected (log noise control)
         self._states: dict[int, str] = {}  # automation_id -> last DoorStatus
         self._available: dict[int, bool] = {}  # automation_id -> session up?
+        self._t4_allowed: dict[str, dict[str, int]] = {}
+        self._selected_commands: dict[int, str] = {}
         self._healthy_session = False  # True once the current session delivered a STATUS
         self._net_fail = 0  # consecutive network-level failures
         self._proto_fail = 0  # consecutive module/session errors
@@ -164,6 +172,55 @@ class NiceHub:
             raise NiceApiError(f"device {mac} is not connected")
         _LOGGER.debug("Nice: sending %s to %s via the %s path", action, mac, self.mode)
         await self._client.send_change(mac, action)
+
+    def t4_actions_for(self, door: dict) -> set[str]:
+        mac, device_id = door.get("mac"), str(door.get("device_id", ""))
+        mask = self._t4_allowed.get(mac, {}).get(device_id)
+        if mask is None:
+            return set()
+        return {name for name, bit in T4_ACTIONS.items() if mask & (1 << bit)}
+
+    def command_options_for(self, door: dict) -> list[str]:
+        supported = self.t4_actions_for(door)
+        return [*DOOR_ACTIONS, *(action for action in T4_ACTIONS if action in supported)]
+
+    def selected_command_for(self, door: dict) -> str | None:
+        command = self._selected_commands.get(door["automation_id"])
+        return command if command in self.command_options_for(door) else None
+
+    def select_command(self, door: dict, command: str) -> None:
+        if command not in self.command_options_for(door):
+            raise NiceApiError(f"command {command} is not available for this device")
+        self._selected_commands[door["automation_id"]] = command
+        async_dispatcher_send(self.hass, SIGNAL_COMMAND.format(door["automation_id"]))
+
+    def _clear_unsupported_commands(self) -> None:
+        for door in self.doors:
+            automation_id = door.get("automation_id")
+            if automation_id in self._selected_commands and self.selected_command_for(door) is None:
+                del self._selected_commands[automation_id]
+                async_dispatcher_send(self.hass, SIGNAL_COMMAND.format(automation_id))
+
+    async def async_execute_command(self, door: dict) -> None:
+        command = self.selected_command_for(door)
+        if command is None:
+            raise NiceApiError("no available command selected")
+        if not self.available_for(door["automation_id"]):
+            raise NiceApiError("device is not available")
+        if command in DOOR_ACTIONS:
+            await self.async_door_action(door, command)
+        else:
+            await self.async_t4_action(door, command)
+
+    async def async_t4_action(self, door: dict, action: str) -> None:
+        """Send an advertised, supported routine command on the live session."""
+        mac, device_id = door.get("mac"), str(door.get("device_id", ""))
+        if action not in self.t4_actions_for(door):
+            raise NiceApiError(f"T4 command {action} is not available for this device")
+        if not self._client.connected or not self._client.has_session(mac):
+            raise NiceApiError(f"device {mac} is not connected")
+        _LOGGER.debug("Nice: sending %s to %s via the %s path", action, mac, self.mode)
+        await self._client.send_t4_change(mac, device_id, T4_ACTIONS[action])
 
     # --- internals --------------------------------------------------------- #
     def _set_available(self, mac: str, available: bool) -> None:
@@ -279,6 +336,9 @@ class NiceHub:
         self._net_fail = self._proto_fail = 0  # first STATUS arrived: healthy
         self._healthy_session = True
         self._session_started = started
+        pending_info = dict.fromkeys(client.sessions, started + STATUS_REPLY_TIMEOUT)
+        for mac in client.sessions:
+            await client.send_info(mac)
         while not self._stopping:
             frame = await client.read_frame(timeout=READ_POLL_INTERVAL)
             if frame:
@@ -290,6 +350,16 @@ class NiceHub:
                     )
                 mac = client.route(frame)
                 if mac:
+                    if re.search(r'<Response\b[^>]*\btype=["\']INFO["\']', frame):
+                        pending_info.pop(mac, None)
+                        try:
+                            allowed = parse_t4_allowed(frame)
+                        except NiceApiError as err:
+                            _LOGGER.warning("Nice: T4 capabilities for %s unavailable: %s", mac, err)
+                            allowed = {}
+                        self._t4_allowed[mac] = allowed
+                        self._clear_unsupported_commands()
+                        async_dispatcher_send(self.hass, SIGNAL_T4.format(self.entry.entry_id))
                     statuses = parse_door_statuses(frame)
                     if statuses:
                         self._net_fail = self._proto_fail = 0
@@ -297,6 +367,10 @@ class NiceHub:
                         self._publish(mac, statuses)
                         self._set_available(mac, True)
             now = monotonic()
+            for mac, deadline in list(pending_info.items()):
+                if now >= deadline:
+                    _LOGGER.warning("Nice: no INFO reply from %s; T4 commands unavailable", mac)
+                    del pending_info[mac]
             if any(now - got >= KEEPALIVE_INTERVAL * 3 for got in last_status.values()):
                 raise NiceApiError("device status timed out")
             if now - last_ka >= KEEPALIVE_INTERVAL:
@@ -313,6 +387,10 @@ class NiceHub:
     async def _connect_and_run(self) -> None:
         """Try the targets in order; run the first one that connects."""
         self._healthy_session = False
+        if self._t4_allowed:
+            self._t4_allowed.clear()
+            self._clear_unsupported_commands()
+            async_dispatcher_send(self.hass, SIGNAL_T4.format(self.entry.entry_id))
         if not self._creds and not await self._refresh_credentials():
             raise NiceApiError("no accessory credentials available")
         errors: list[Exception] = []

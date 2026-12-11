@@ -79,6 +79,22 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(api.parse_door_statuses(REAL_PUSH_EVENT), {"1": "opening"})
         self.assertEqual(api.parse_door_statuses(REAL_ERROR_3), {})
 
+    def test_t4_allowed_masks_are_parsed_per_device(self):
+        xml = ('<Response type="INFO"><Devices>'
+               '<Device id="1"><Services><T4Action perm="w"/></Services>'
+               '<Properties><T4_allowed values="22"/></Properties></Device>'
+               '<Device id="2"><Services><T4Action perm="rw"/></Services>'
+               '<Properties><T4_allowed values="0x40"/></Properties></Device>'
+               '<Device id="3"><Properties><T4_allowed values="ff"/></Properties></Device>'
+               '<Device id="4"><Services><T4Action perm="r"/></Services>'
+               '<Properties><T4_allowed values="ff"/></Properties></Device>'
+               '</Devices></Response>')
+        self.assertEqual(api.parse_t4_allowed(xml), {"1": 0x22, "2": 0x40})
+        with self.assertRaises(api.NiceApiError):
+            api.parse_t4_allowed(xml.replace('values="22"', 'values="no"'))
+        with self.assertRaises(api.NiceApiError):
+            api.parse_t4_allowed("<Response>")
+
     def test_mask_never_reveals_more_than_a_prefix(self):
         self.assertEqual(api.mask("android_app_EXAMPLE"), "andr***")
         self.assertEqual(api.mask("ab"), "***")
@@ -118,6 +134,22 @@ class SigningTests(unittest.TestCase):
     def test_change_rejects_unknown_actions(self):
         with self.assertRaises(ValueError):
             self.sess.build_change("explode")
+
+    def test_t4_change_has_single_device_and_valid_signature(self):
+        frame = self.sess.build_t4_change("1", 5)
+        xml = frame[1:-1].decode()
+        self.assertIn('<Devices>\r\n      <Device id="1">', xml)
+        self.assertIn("<T4Action>MDA1</T4Action>", xml)
+        self.assertNotIn("<DoorAction>", xml)
+        prefix = xml[:xml.index("<Sign>")]
+        want = base64.b64encode(
+            hashlib.sha256(hashlib.sha256(prefix.encode()).digest() + self.sess.session_pw).digest()
+        ).decode()
+        self.assertIn(f"<Sign>{want}</Sign>", xml)
+        with self.assertRaises(api.NiceApiError):
+            self.sess.build_t4_change('1"><bad', 5)
+        with self.assertRaises(api.NiceApiError):
+            self.sess.build_t4_change("1", 28)
 
     def test_connect_frame_is_unsigned_and_carries_challenge(self):
         s = api.NhkSession("MAC", "user", "ab" * 32, "ctrl")

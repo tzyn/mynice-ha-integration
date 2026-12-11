@@ -40,12 +40,14 @@ class FakeModule:
         door_status: str = "closed",
         idle_timeout: float | None = None,
         always_error: int | None = None,
+        t4_mask: str | None = None,
     ) -> None:
         self.mac, self.user, self.password_hex = mac, user, password_hex
         self.session_id = session_id
         self.door_status = door_status
         self.idle_timeout = idle_timeout
         self.always_error = always_error  # answer every signed request with this error
+        self.t4_mask = t4_mask
         self.requests: list[tuple[str, str]] = []  # (type, detail)
         self.changes: list[str] = []
         self.connects = 0
@@ -92,6 +94,15 @@ class FakeModule:
             'protocolVersion="1.0" type="CHANGE">\n<Timestamp>2026-12-04T15:25:15</Timestamp>\n'
             f'<Devices>\n<Device id="1">\n<Properties>\n<DoorStatus>{status}</DoorStatus>\n'
             "<Obstruct>0</Obstruct>\n</Properties>\n</Device>\n</Devices>\n</Event>"
+        )
+
+    def _info(self, req_id: str) -> bytes:
+        allowed = f'<T4_allowed values="{self.t4_mask}"/>' if self.t4_mask is not None else ""
+        return self._frame(
+            f'<Response id="{req_id}" source="{self.mac}" type="INFO">'
+            f'<Devices><Device id="1"><Services><T4Action perm="w"/></Services>'
+            f'<Properties>{allowed}</Properties>'
+            "</Device></Devices></Response>"
         )
 
     async def push(self, status: str) -> None:
@@ -157,8 +168,15 @@ class FakeModule:
                             writer.write(self._error(rid, rtype, 3))
                         elif rtype == "STATUS":
                             writer.write(self._status(rid))
+                        elif rtype == "INFO":
+                            writer.write(self._info(rid))
                         elif rtype == "CHANGE":
-                            action = re.search(r"<DoorAction>(\w+)</DoorAction>", xml).group(1)
+                            match = re.search(r"<DoorAction>(\w+)</DoorAction>", xml)
+                            if match:
+                                action = match.group(1)
+                            else:
+                                match = re.search(r"<T4Action>(\w+)</T4Action>", xml)
+                                action = "t4:" + match.group(1)
                             self.changes.append(action)
                             writer.write(self._status(rid))
                     await writer.drain()
