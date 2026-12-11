@@ -37,8 +37,7 @@
     },
     "button": {
       "reconnect": {"name": "Znovu pripojiť"},
-      "execute_command": {"name": "Vykonať príkaz"},
-      "calibrate": {"name": "Kalibrovať stavy brány"}
+      "execute_command": {"name": "Vykonať príkaz"}
     },
     "select": {
       "command": {
@@ -65,9 +64,6 @@
         }
       }
     },
-    "number": {
-      "opening_threshold": {"name": "Prah úplného otvorenia"}
-    },
     "sensor": {
       "reported_gate_state": {
         "name": "Hlásený stav brány",
@@ -76,26 +72,13 @@
           "closed": "Zatvorená",
           "opening": "Otvára sa",
           "closing": "Zatvára sa",
-          "stopping": "Zastavuje sa",
           "stopped": "Zastavená"
         }
       },
-      "calibration_status": {
-        "name": "Stav kalibrácie",
-        "state": {
-          "uncalibrated": "Nekalibrovaná",
-          "valid": "Platná",
-          "invalid": "Neplatná",
-          "running": "Prebieha"
-        }
-      },
-      "calibration_full_opening_time": {"name": "Čas úplného otvorenia (kalibrovaný)"},
-      "calibration_full_closing_time": {"name": "Čas úplného zatvorenia (kalibrovaný)"},
-      "estimated_gate_state": {
-        "name": "Odhadovaný stav brány",
+      "gate_state": {
+        "name": "Stav brány",
         "state": {
           "closed": "Zatvorená",
-          "uncalibrated": "Nekalibrovaná",
           "opening": "Otvára sa",
           "closing": "Zatvára sa",
           "partially_open": "Čiastočne otvorená",

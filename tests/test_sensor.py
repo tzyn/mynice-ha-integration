@@ -13,6 +13,43 @@ from _loader import COMPONENT, binary_sensor, const, coordinator, sensor  # noqa
 
 
 class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_gate_state_maps_current_report_without_movement_history(self):
+        door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
+        hub = MagicMock()
+        hub.doors = [door, door]
+        hass = MagicMock()
+        hass.data = {const.DOMAIN: {"entry": hub}}
+        added = []
+        await sensor.async_setup_entry(
+            hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
+        )
+        states = [entity for entity in added if isinstance(entity, sensor.NiceGateStateSensor)]
+        self.assertEqual(len(states), 1)
+        entity = states[0]
+        self.assertEqual(entity._attr_unique_id, "mynice_1_gate_state")
+        entity.hass = hass
+        entity.async_on_remove = MagicMock()
+        entity.async_write_ha_state = MagicMock()
+        with patch.object(sensor, "async_dispatcher_connect") as connect:
+            await entity.async_added_to_hass()
+            self.assertEqual([call.args[1] for call in connect.call_args_list], [
+                const.SIGNAL_STATE.format(1), const.SIGNAL_AVAILABLE.format(1)
+            ])
+            for value, expected in (
+                (None, None), ("stopped", "partially_open"), ("open", "fully_open"),
+                ("closed", "closed"), ("opening", "opening"), ("closing", "closing"),
+                ("stopping", None), ("other", None),
+            ):
+                hub.state_for.return_value = value
+                connect.call_args_list[0].args[2](value)
+                self.assertEqual(entity.native_value, expected)
+            hub.available_for.return_value = False
+            connect.call_args_list[1].args[2](False)
+            self.assertFalse(entity.available)
+            hub.available_for.return_value = True
+            connect.call_args_list[1].args[2](True)
+            self.assertTrue(entity.available)
+
     async def test_reported_gate_state_preserves_raw_state_and_availability(self):
         hub = MagicMock()
         door = {"mac": "A", "automation_id": 1, "creds": {"user": "u"}}
@@ -23,7 +60,9 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
         await sensor.async_setup_entry(
             hass, MagicMock(entry_id="entry"), lambda entities: added.extend(entities)
         )
-        reported = [entity for entity in added if isinstance(entity, sensor.NiceReportedGateStateSensor)]
+        reported = [
+            entity for entity in added if entity._attr_translation_key == "reported_gate_state"
+        ]
         self.assertEqual(len(reported), 1)
         entity = reported[0]
         self.assertEqual(entity._attr_unique_id, "mynice_1_reported_gate_state")
@@ -189,15 +228,11 @@ class ConnectionSensorTests(unittest.IsolatedAsyncioTestCase):
                      COMPONENT / "translations/sk.json"):
             translations = json.loads(path.read_text())["entity"]["sensor"]
             self.assertEqual(set(translations["reported_gate_state"]["state"]), {
-                "open", "closed", "opening", "closing", "stopping", "stopped",
+                "open", "closed", "opening", "closing", "stopped",
             })
             self.assertEqual(
-                set(translations["estimated_gate_state"]["state"]),
-                set(sensor.NicePositionEstimateSensor._attr_options),
-            )
-            self.assertEqual(
-                set(translations["calibration_status"]["state"]),
-                set(sensor.NiceCalibrationStatusSensor._attr_options),
+                set(translations["gate_state"]["state"]),
+                set(sensor.NiceGateStateSensor._attr_options),
             )
             for key in sensor.DIAGNOSTIC_KEYS:
                 self.assertIn("name", translations[key])

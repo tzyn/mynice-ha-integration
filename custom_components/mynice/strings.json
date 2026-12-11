@@ -37,8 +37,7 @@
     },
     "button": {
       "reconnect": {"name": "Reconnect"},
-      "execute_command": {"name": "Execute command"},
-      "calibrate": {"name": "Calibrate gate states"}
+      "execute_command": {"name": "Execute command"}
     },
     "select": {
       "command": {
@@ -65,9 +64,6 @@
         }
       }
     },
-    "number": {
-      "opening_threshold": {"name": "Full opening threshold"}
-    },
     "sensor": {
       "reported_gate_state": {
         "name": "Reported gate state",
@@ -76,26 +72,13 @@
           "closed": "Closed",
           "opening": "Opening",
           "closing": "Closing",
-          "stopping": "Stopping",
           "stopped": "Stopped"
         }
       },
-      "calibration_status": {
-        "name": "Calibration status",
-        "state": {
-          "uncalibrated": "Uncalibrated",
-          "valid": "Valid",
-          "invalid": "Invalid",
-          "running": "Running"
-        }
-      },
-      "calibration_full_opening_time": {"name": "Full opening time (calibrated)"},
-      "calibration_full_closing_time": {"name": "Full closing time (calibrated)"},
-      "estimated_gate_state": {
-        "name": "Estimated gate state",
+      "gate_state": {
+        "name": "Gate state",
         "state": {
           "closed": "Closed",
-          "uncalibrated": "Uncalibrated",
           "opening": "Opening",
           "closing": "Closing",
           "partially_open": "Partially opened",

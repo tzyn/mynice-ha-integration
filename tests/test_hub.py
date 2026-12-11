@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _loader import api, const, coordinator, dispatch  # noqa: E402
+from _loader import api, const, coordinator, dispatch, sensor  # noqa: E402
 from fake_module import FakeModule  # noqa: E402
 
 LOGGER = "mynice_under_test.coordinator"
@@ -382,70 +382,36 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         hub._set_available(door["mac"], False)
         self.assertIsNone(hub.obstruction_for(12345))
 
-    async def test_estimated_state_follows_live_opening_events(self):
+    async def test_gate_state_follows_live_events_without_calibration(self):
         self.local.t4_mask = "22"
         door = make_door(self.local)
         hub = make_hub([door], host="127.0.0.1")
         self.start(hub)
         await wait_for(lambda: "partial_open_1" in hub.command_options_for(door))
         await wait_for(lambda: hub.state_for(12345) == "closed")
-        hub.restore_calibration_time(12345, 600)
-        self.assertEqual(hub.position_estimate_for(12345), "closed")
+        entity = sensor.NiceGateStateSensor(hub, door)
+        reported = sensor.NiceReportedGateStateSensor(hub, door)
+        self.assertEqual(entity.native_value, "closed")
         hub.select_command(door, "partial_open_1")
         await hub.async_execute_command(door)
         await wait_for(lambda: self.local.changes == ["t4:MDA1"])
-        await self.local.push("opening")
-        await wait_for(lambda: hub.state_for(12345) == "opening")
-        self.assertEqual(hub.position_estimate_for(12345), "opening")
-        await self.local.push("stopped")
-        await wait_for(lambda: hub.position_estimate_for(12345) == "partially_open")
-        await self.local.push("closed")
-        await wait_for(lambda: hub.state_for(12345) == "closed")
-        self.assertEqual(hub.position_estimate_for(12345), "closed")
-        hub._set_calibration_time(12345, 0.000000001)
+        for state, expected in (
+            ("opening", "opening"), ("stopped", "partially_open"),
+            ("closing", "closing"), ("closed", "closed"),
+        ):
+            await self.local.push(state)
+            await wait_for(lambda s=state: hub.state_for(12345) == s)
+            self.assertEqual(entity.native_value, expected)
+            self.assertEqual(reported.native_value, state)
         await hub.async_door_action(door, "open")
         await wait_for(lambda: self.local.changes == ["t4:MDA1", "open"])
         await self.local.push("opening")
         await wait_for(lambda: hub.state_for(12345) == "opening")
         await self.local.push("open")
-        await wait_for(lambda: hub.position_estimate_for(12345) == "fully_open")
-
-    async def test_calibration_over_live_fake_session(self):
-        self.local.t4_mask = "0"
-        door = make_door(self.local)
-        hub = make_hub([door], host="127.0.0.1")
-        hub.hass.async_create_task.side_effect = lambda coro, name: asyncio.create_task(coro)
-        self.start(hub)
-        await wait_for(lambda: hub.calibration_ready_for(door))
-        await hub.async_start_calibration(door)
-        task = hub._calibration_tasks[12345]
-        await wait_for(lambda: self.local.changes == ["open"])
-        await self.local.push("opening")
-        await self.local.push("open")
-        await wait_for(lambda: self.local.changes == ["open", "close"])
-        await self.local.push("closing")
-        await self.local.push("closed")
-        await asyncio.wait_for(task, 2)
-        self.assertEqual(hub.calibration_status_for(12345), "valid")
-        self.assertGreater(hub.calibration_time_for(12345), 0)
-        self.assertEqual(hub.position_estimate_for(12345), "closed")
-        self.assertEqual(self.local.changes, ["open", "close"])
-
-    async def test_validation_over_live_fake_session(self):
-        door = make_door(self.local)
-        hub = make_hub([door], host="127.0.0.1")
-        self.start(hub)
-        await wait_for(lambda: hub.state_for(12345) == "closed")
-        await wait_for(lambda: hub.obstruction_for(12345) is False)
-        hub.restore_calibration_time(12345, 600)
-        hub.restore_calibration_closing_time(12345, 600)
-        await hub.async_door_action(door, "open")
-        for state in ("opening", "open", "closing", "closed"):
-            await self.local.push(state)
-            await wait_for(lambda s=state: hub.state_for(12345) == s)
-        self.assertEqual(hub.calibration_status_for(12345), "invalid")
-        self.assertIn("opening", hub.calibration_error_for(12345))
-        self.assertIsNone(hub.position_estimate_for(12345))
+        await wait_for(lambda: hub.state_for(12345) == "open")
+        self.assertEqual(entity.native_value, "fully_open")
+        hub._set_available(door["mac"], False)
+        self.assertFalse(entity.available)
 
     async def test_obstruction_values_are_routed_only_to_matching_devices(self):
         first = make_door(self.local)

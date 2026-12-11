@@ -7,7 +7,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
-from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import NiceApiError
@@ -26,11 +25,6 @@ async def async_setup_entry(
         door["automation_id"]: door
         for door in hub.doors if door.get("mac") and door.get("creds")
     }
-    registry = er.async_get(hass)
-    obsolete = {f"{DOMAIN}_{automation_id}_calibration_partial" for automation_id in doors}
-    for registered in er.async_entries_for_config_entry(registry, entry.entry_id):
-        if registered.domain == "select" and registered.platform == DOMAIN and registered.unique_id in obsolete:
-            registry.async_remove(registered.entity_id)
     async_add_entities(NiceCommandSelect(hub, door) for door in doors.values())
 
 

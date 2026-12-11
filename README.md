@@ -105,83 +105,27 @@ state, so it displays **Open** for a stationary gate that is not closed; this
 does not necessarily mean fully open. The reported-state sensor is unknown
 until a status is received and unavailable while disconnected.
 
-### Estimated gate state
+### Gate state
 
-The read-only **Estimated gate state** sensor shows **Uncalibrated** when no
-valid opening time is available. After calibration, it shows **Closed** when the
-controller reports the gate is closed, and **Opening** or **Closing** during
-observed movement. When an opening observed from closed ends in **Open** or
-**Stopped**, it is classified as **Partially opened** or **Fully opened** using
-its elapsed time, whether initiated in Home Assistant or by a remote.
+The read-only **Gate state** sensor presents the controller's reported state:
 
-If closing from an estimated fully open position ends in **Stopped** before the
-controller reports closed, the estimate is **Partially opened**. If the starting
-position or movement is unknown, the stopped position remains unknown. The
-separate **Reported gate state** still shows the controller's actual state.
+| Reported gate state | Gate state |
+| --- | --- |
+| Closed | Closed |
+| Opening | Opening |
+| Closing | Closing |
+| Stopped | Partially opened |
+| Open | Fully opened |
 
-The **Full opening threshold** sets the percentage of the calibrated time needed
-to estimate fully open. It defaults to 95% and can be adjusted from 1% to 100%.
-Shorter openings are estimated as partially open. The threshold is saved across
-restarts. An open or stopped gate's position is unknown if the required movement
-was not observed or was obstructed or interrupted. While disconnected the sensor
-is unavailable. After a restart, a restored calibration remains valid, but an
-open gate's estimated position is unknown until another opening is observed.
+This mapping reflects observed controller behavior: partial-open positions and
+manually interrupted movements both report **Stopped**. It does not indicate
+whether automatic closing is active or blocked; that information is not available
+from these states. Test the mapping with your controller.
 
-The value is an estimate based on timing, not a measured position. Speed changes,
-missed events, unreported obstructions, or external commands may make it inaccurate.
-It must not be used to guarantee the gate's position or safety.
-
-#### Automatic calibration
-
-**Warning: calibration moves the gate automatically.** Keep it in view and its
-path clear for the entire sequence. Close the gate first and wait for a valid
-non-obstructed status, then press **Calibrate gate states**.
-Automatic calibration is available only for device ID `1`, because the existing
-normal open/close commands target that device.
-
-The sequence opens fully and then closes the gate. A stopped state during either
-movement, obstruction, disconnect, another movement
-command, unexpected state or timeout aborts the sequence; no further automatic
-commands are sent. Check **Calibration status** and its error attribute for the
-result. On interruption the gate may still be moving; watch it and use the normal
-stop control if needed.
-
-The read-only **Full opening time (calibrated)** sensor shows the elapsed time
-between the reported opening and open states. **Full closing time (calibrated)**
-shows the elapsed time between the reported closing and closed states. Each is
-unknown until observed by a successful calibration and saved across restarts.
-If you calibrated before the closing-time sensor was added, run calibration again
-to measure it. Only a completely successful calibration replaces the previous
-times; ordinary movements do not change them. Closing time is informational and
-does not affect the current open-state estimate.
-
-**Calibration status** is **Uncalibrated** without a saved opening time,
-**Valid** with a usable opening time, **Invalid** if validation failed, and
-**Running** during calibration. After a restart it reflects the restored
-calibration. If calibration is interrupted, the previous validity is retained
-and details are shown in the error attribute for the current session and in the log.
-
-After a standard full-open command from Home Assistant while closed, the
-integration checks the opening and closing times if both calibrated times are
-available and it observes an uninterrupted complete cycle.
-Closing may be automatic or commanded in Home Assistant. Validation is skipped
-if opening does not start within 30 seconds, obstruction status is unknown,
-movement is stopped or obstructed, the gate disconnects, another movement
-command interrupts it, or the cycle is not observed completely. Validation
-does not move the gate or update the saved times.
-The controller does not identify whether closing was automatic or remote-initiated,
-and an unreported interruption may make this comparison unreliable.
-
-If either duration differs by more than 5% from its saved time, **Calibration
-status** becomes **Invalid**, with details in its error attribute and the Home
-Assistant log. The estimated state is unknown, even when closed. Invalidity
-persists after a restart until a supervised calibration succeeds; that calibration
-replaces both times without comparing them to the old values.
-
-After upgrading from the previous partial-calibration feature, run calibration
-again: its old times and threshold are not reused because ordinary openings could
-previously overwrite the full-opening time. The old partial sensors and selector
-are removed.
+No calibration, timing estimate or previously observed movement is needed.
+After a restart the sensor uses the next reported state. It is unknown until a
+recognized state is received and unavailable while disconnected. The standard
+cover's behavior is unchanged.
 
 ### Session conflicts with the MyNice app
 

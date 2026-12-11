@@ -12,8 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .api import NiceApiError
 from .const import (
-    DOMAIN, SIGNAL_AVAILABLE, SIGNAL_CALIBRATION, SIGNAL_COMMAND, SIGNAL_OBSTRUCTION,
-    SIGNAL_STATE, SIGNAL_T4,
+    DOMAIN, SIGNAL_AVAILABLE, SIGNAL_COMMAND, SIGNAL_T4,
 )
 from .coordinator import NiceHub
 
@@ -32,7 +31,6 @@ async def async_setup_entry(
     macs = dict.fromkeys(door["mac"] for door in doors.values())
     async_add_entities(NiceReconnectButton(hub, mac) for mac in macs)
     async_add_entities(NiceExecuteButton(hub, door) for door in doors.values())
-    async_add_entities(NiceCalibrationButton(hub, door) for door in doors.values())
 
 
 class NiceReconnectButton(ButtonEntity):
@@ -102,42 +100,3 @@ class NiceExecuteButton(ButtonEntity):
             await self._hub.async_execute_command(self._door)
         except NiceApiError as err:
             raise HomeAssistantError(f"Command failed: {err}") from err
-
-
-class NiceCalibrationButton(ButtonEntity):
-    """Start an explicitly requested calibration sequence."""
-
-    _attr_has_entity_name = True
-    _attr_should_poll = False
-    _attr_translation_key = "calibrate"
-    _attr_entity_category = EntityCategory.CONFIG
-
-    def __init__(self, hub: NiceHub, door: dict) -> None:
-        self._hub = hub
-        self._door = door
-        self._attr_unique_id = f"{DOMAIN}_{door['automation_id']}_calibrate"
-        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, door["mac"])})
-
-    async def async_added_to_hass(self) -> None:
-        automation_id = self._door["automation_id"]
-        for signal in (
-            SIGNAL_AVAILABLE.format(automation_id),
-            SIGNAL_STATE.format(automation_id),
-            SIGNAL_OBSTRUCTION.format(automation_id),
-            SIGNAL_CALIBRATION.format(automation_id),
-        ):
-            self.async_on_remove(async_dispatcher_connect(self.hass, signal, self._update))
-
-    @callback
-    def _update(self, *_args) -> None:
-        self.async_write_ha_state()
-
-    @property
-    def available(self) -> bool:
-        return self._hub.calibration_ready_for(self._door)
-
-    async def async_press(self) -> None:
-        try:
-            await self._hub.async_start_calibration(self._door)
-        except NiceApiError as err:
-            raise HomeAssistantError(f"Calibration could not start: {err}") from err

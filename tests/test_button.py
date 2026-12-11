@@ -27,8 +27,7 @@ class ReconnectButtonTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([entity._attr_unique_id for entity in added],
                          ["mynice_A_reconnect", "mynice_B_reconnect",
-                          "mynice_1_execute_command", "mynice_2_execute_command",
-                          "mynice_1_calibrate", "mynice_2_calibrate"])
+                          "mynice_1_execute_command", "mynice_2_execute_command"])
         self.assertEqual(added[0]._attr_device_info["identifiers"], {(const.DOMAIN, "A")})
         self.assertEqual(added[0]._attr_entity_category, "diagnostic")
 

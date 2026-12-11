@@ -10,7 +10,6 @@ from homeassistant.const import Platform
 DOMAIN = "mynice"
 # Entry-data keys added by the local mode (all optional, so existing entries keep working).
 CONF_DOORS = "doors"  # cached discovery result incl. accessory credentials
-CONF_INVALID_CALIBRATIONS = "invalid_calibrations"
 # Options (all in seconds): how long Home Assistant stays away after another client
 # (the MyNice app) took over the module's single session.
 CONF_YIELD_INITIAL = "yield_initial"
@@ -21,7 +20,6 @@ DEFAULT_YIELD_MAX = 300
 DEFAULT_YIELD_RESET = 600  # a session that lasted this long clears the takeover count
 PLATFORMS = [
     Platform.COVER, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON, Platform.SELECT,
-    Platform.NUMBER,
 ]
 
 # --- Cloud REST (OAuth2) ---------------------------------------------------- #
@@ -54,14 +52,12 @@ STATE_CLOSED = "closed"
 STATE_OPENING = "opening"
 STATE_CLOSING = "closing"
 STATE_STOPPED = "stopped"
-MOVING_STATES = {STATE_OPENING, STATE_CLOSING, "stopping"}
+MOVING_STATES = {STATE_OPENING, STATE_CLOSING}
 SETTLED_STATES = {STATE_OPEN, STATE_CLOSED, STATE_STOPPED}
 
 # Dispatcher signals to cover entities (formatted with the automation id).
 SIGNAL_STATE = f"{DOMAIN}_state_{{}}"
 SIGNAL_OBSTRUCTION = f"{DOMAIN}_obstruction_{{}}"
-SIGNAL_POSITION_ESTIMATE = f"{DOMAIN}_position_estimate_{{}}"
-SIGNAL_CALIBRATION = f"{DOMAIN}_calibration_{{}}"
 SIGNAL_AVAILABLE = f"{DOMAIN}_avail_{{}}"
 SIGNAL_CONNECTION = f"{DOMAIN}_connection_{{}}"
 SIGNAL_T4 = f"{DOMAIN}_t4_{{}}"
