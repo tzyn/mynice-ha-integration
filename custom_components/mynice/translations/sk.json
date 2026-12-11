@@ -53,7 +53,7 @@
     "binary_sensor": {
       "obstruction": {
         "name": "Prekážka",
-        "state": {"on": "Áno", "off": "Nie"}
+        "state": {"on": "Zablokované", "off": "Voľné"}
       }
     },
     "button": {

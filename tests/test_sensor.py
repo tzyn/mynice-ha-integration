@@ -101,7 +101,7 @@ class GateSensorTests(unittest.IsolatedAsyncioTestCase):
                              {"on", "off"})
         for path in (COMPONENT / "strings.json", COMPONENT / "translations/en.json"):
             states = json.loads(path.read_text())["entity"]["binary_sensor"]["obstruction"]["state"]
-            self.assertEqual(states, {"on": "Yes", "off": "No"})
+            self.assertEqual(states, {"on": "Blocked", "off": "Clear"})
 
 
 class CommandLogTests(unittest.IsolatedAsyncioTestCase):

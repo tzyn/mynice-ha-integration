@@ -53,7 +53,7 @@
     "binary_sensor": {
       "obstruction": {
         "name": "Obstruction",
-        "state": {"on": "Yes", "off": "No"}
+        "state": {"on": "Blocked", "off": "Clear"}
       }
     },
     "button": {
