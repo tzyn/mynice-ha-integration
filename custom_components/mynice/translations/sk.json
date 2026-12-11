@@ -50,6 +50,12 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "obstruction": {
+        "name": "Prekážka",
+        "state": {"on": "Áno", "off": "Nie"}
+      }
+    },
     "button": {
       "execute_command": {"name": "Vykonať príkaz"}
     },
@@ -79,6 +85,16 @@
       }
     },
     "sensor": {
+      "reported_gate_state": {
+        "name": "Hlásený stav brány",
+        "state": {
+          "open": "Otvorená",
+          "closed": "Zatvorená",
+          "opening": "Otvára sa",
+          "closing": "Zatvára sa",
+          "stopped": "Zastavená"
+        }
+      },
       "connection": {
         "name": "Pripojenie",
         "state": {

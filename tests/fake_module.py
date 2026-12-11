@@ -45,6 +45,7 @@ class FakeModule:
         self.mac, self.user, self.password_hex = mac, user, password_hex
         self.session_id = session_id
         self.door_status = door_status
+        self.obstruction: str | None = "0"
         self.idle_timeout = idle_timeout
         self.always_error = always_error  # answer every signed request with this error
         self.t4_mask = t4_mask
@@ -80,20 +81,26 @@ class FakeModule:
         )
 
     def _status(self, req_id: str) -> bytes:
+        obstruction = (
+            f"<Obstruct>{self.obstruction}</Obstruct>" if self.obstruction is not None else ""
+        )
         return self._frame(
             f'<Response  id="{req_id}" source="{self.mac}" target="android_app_x" '
             'protocolType="NHK" protocolVersion="1.0" type="STATUS">\n'
             "<Interface>\n<Settings>\n<Name>Gate</Name>\n<Location>0, 0</Location>\n</Settings>\n</Interface>\n"
             f'<Devices>\n<Device id="1">\n<Properties>\n<DoorStatus>{self.door_status}</DoorStatus>\n'
-            "<Obstruct>0</Obstruct>\n</Properties>\n</Device>\n</Devices>\n</Response>"
+            f"{obstruction}\n</Properties>\n</Device>\n</Devices>\n</Response>"
         )
 
     def _event(self, status: str) -> bytes:
+        obstruction = (
+            f"<Obstruct>{self.obstruction}</Obstruct>" if self.obstruction is not None else ""
+        )
         return self._frame(
             f'<Event id="63" source="{self.mac}" target="android_app_x" protocolType="NHK" '
             'protocolVersion="1.0" type="CHANGE">\n<Timestamp>2026-12-04T15:25:15</Timestamp>\n'
             f'<Devices>\n<Device id="1">\n<Properties>\n<DoorStatus>{status}</DoorStatus>\n'
-            "<Obstruct>0</Obstruct>\n</Properties>\n</Device>\n</Devices>\n</Event>"
+            f"{obstruction}\n</Properties>\n</Device>\n</Devices>\n</Event>"
         )
 
     def _info(self, req_id: str) -> bytes:
@@ -111,6 +118,17 @@ class FakeModule:
         for w in list(self._writers):
             w.write(self._event(status))
             await w.drain()
+
+    async def push_obstruction(self, value: str) -> None:
+        self.obstruction = value
+        event = self._frame(
+            f'<Event source="{self.mac}" type="CHANGE"><Devices><Device id="1">'
+            f"<Properties><Obstruct>{value}</Obstruct></Properties>"
+            "</Device></Devices></Event>"
+        )
+        for writer in list(self._writers):
+            writer.write(event)
+            await writer.drain()
 
     # ---- server loop ---------------------------------------------------- #
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):

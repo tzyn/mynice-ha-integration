@@ -146,6 +146,35 @@ def parse_door_statuses(xml: str) -> dict[str, str]:
     return out
 
 
+def parse_obstructions(xml: str) -> dict[str, bool | None]:
+    """Read obstruction values from status replies and change events."""
+    if "Obstruct" not in xml:
+        return {}
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        _LOGGER.warning("Nice: invalid XML in obstruction update")
+        return {}
+    if not (
+        (root.tag == "Response" and root.get("type") == "STATUS")
+        or (root.tag == "Event" and root.get("type") == "CHANGE")
+    ):
+        return {}
+    result: dict[str, bool | None] = {}
+    for device in root.findall(".//Device"):
+        device_id = device.get("id")
+        obstruct = device.find("./Properties/Obstruct")
+        if device_id is None or obstruct is None:
+            continue
+        value = (obstruct.text or "").strip()
+        if value not in ("0", "1"):
+            _LOGGER.warning("Nice: invalid obstruction value for device %s", device_id)
+            result[device_id] = None
+        else:
+            result[device_id] = value == "1"
+    return result
+
+
 def parse_t4_allowed(xml: str) -> dict[str, int]:
     """Read T4 masks for devices advertising a writable T4 action service."""
     try:

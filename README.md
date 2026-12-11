@@ -66,6 +66,16 @@ The existing cover controls are unchanged.
 T4 commands may behave differently on different controllers. Test only when the
 gate is visible and its path is clear.
 
+### Reported gate state and obstruction
+
+The **Reported gate state** sensor shows the controller's raw state, including
+opening, closing, open, closed and stopped. The cover's behavior is unchanged.
+The **Obstruction** binary sensor displays the controller's reported status as
+**Yes** or **No** (`on` or `off` in automations); if the controller does
+not report it, the state is unknown. Both sensors are
+unavailable while disconnected. These states do not indicate whether automatic
+closing is active or blocked.
+
 ### Session conflicts with the MyNice app
 
 The module accepts **one NHK session per identity**, and the MyNice app and Home

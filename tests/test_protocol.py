@@ -79,6 +79,23 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(api.parse_door_statuses(REAL_PUSH_EVENT), {"1": "opening"})
         self.assertEqual(api.parse_door_statuses(REAL_ERROR_3), {})
 
+    def test_obstruction_parses_status_and_events_per_device(self):
+        xml = ('<Response type="STATUS"><Devices>'
+               '<Device id="1"><Properties><Obstruct> 1 </Obstruct></Properties></Device>'
+               '<Device id="2"><Properties><Obstruct>0</Obstruct></Properties></Device>'
+               '<Device id="3"><Properties><DoorStatus>open</DoorStatus></Properties></Device>'
+               '</Devices></Response>')
+        self.assertEqual(api.parse_obstructions(xml), {"1": True, "2": False})
+        event = ('<Event type="CHANGE"><Devices><Device id="2">'
+                 '<Properties><Obstruct>1</Obstruct></Properties></Device></Devices></Event>')
+        self.assertEqual(api.parse_obstructions(event), {"2": True})
+        self.assertEqual(api.parse_obstructions(xml.replace('type="STATUS"', 'type="INFO"')), {})
+        self.assertEqual(api.parse_obstructions("<Response type='STATUS'/>"), {})
+        with self.assertLogs("mynice_under_test.api", "WARNING"):
+            self.assertEqual(api.parse_obstructions(xml.replace("<Obstruct>0", "<Obstruct>bad")),
+                             {"1": True, "2": None})
+            self.assertEqual(api.parse_obstructions("<Response><Obstruct>1"), {})
+
     def test_t4_allowed_masks_are_parsed_per_device(self):
         xml = ('<Response type="INFO"><Devices>'
                '<Device id="1"><Services><T4Action perm="w"/></Services>'

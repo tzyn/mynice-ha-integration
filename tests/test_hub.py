@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _loader import api, coordinator, dispatch, sensor  # noqa: E402
+from _loader import api, const, coordinator, dispatch, sensor  # noqa: E402
 from fake_module import FakeModule  # noqa: E402
 
 LOGGER = "mynice_under_test.coordinator"
@@ -267,6 +267,40 @@ class HubWithFakeModuleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(api.NiceApiError):
             await hub.async_door_action({"mac": "unknown"}, "close")
         self.assertEqual(self.local.changes, ["open"])
+
+    async def test_obstruction_initial_status_events_and_disconnect(self):
+        door = make_door(self.local)
+        hub = make_hub([door], host="127.0.0.1")
+        self.assertIsNone(hub.obstruction_for(12345))
+        self.start(hub)
+        await wait_for(lambda: hub.available_for(12345))
+        self.assertIs(hub.obstruction_for(12345), False)
+        dispatch.reset_mock()
+        await self.local.push_obstruction("1")
+        await wait_for(lambda: hub.obstruction_for(12345) is True)
+        dispatch.assert_any_call(hub.hass, const.SIGNAL_OBSTRUCTION.format(12345))
+        await self.local.push_obstruction("0")
+        await wait_for(lambda: hub.obstruction_for(12345) is False)
+        hub._set_available(door["mac"], False)
+        self.assertIsNone(hub.obstruction_for(12345))
+
+    async def test_obstruction_is_routed_to_matching_devices(self):
+        first = make_door(self.local)
+        second = {**first, "automation_id": 12346, "device_id": "2"}
+        hub = make_hub([first, second])
+        hub._publish_obstructions(first["mac"], {"1": True, "2": False, "3": True})
+        self.assertIs(hub.obstruction_for(12345), True)
+        self.assertIs(hub.obstruction_for(12346), False)
+        hub._publish_obstructions(first["mac"], {"1": None})
+        self.assertIsNone(hub.obstruction_for(12345))
+        self.assertIs(hub.obstruction_for(12346), False)
+
+    async def test_missing_obstruction_is_unknown(self):
+        self.local.obstruction = None
+        hub = make_hub([make_door(self.local)], host="127.0.0.1")
+        self.start(hub)
+        await wait_for(lambda: hub.available_for(12345))
+        self.assertIsNone(hub.obstruction_for(12345))
 
     async def test_selected_commands_require_capability_and_explicit_execution(self):
         self.local.t4_mask = "22"
