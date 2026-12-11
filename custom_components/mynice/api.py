@@ -21,6 +21,7 @@ from .const import (
     ETX,
     PROXY_HOST,
     PROXY_PORT,
+    SESSION_ERROR_CODES,
     STX,
 )
 
@@ -33,6 +34,25 @@ class NiceAuthError(Exception):
 
 class NiceApiError(Exception):
     """A cloud or device request failed."""
+
+
+class NiceSessionError(NiceApiError):
+    """The device rejected our session or signature (NHK error 3/4).
+
+    The only cure is a fresh CONNECT, so callers should reconnect (with backoff)
+    instead of sending more requests on the same session.
+    """
+
+    def __init__(self, message: str, code: int | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def mask(value: str | None, keep: int = 4) -> str:
+    """Mask a secret/identifier for logs: keep only the first few characters."""
+    if not value:
+        return "<empty>"
+    return value[:keep] + "***" if len(value) > keep else "***"
 
 
 # --------------------------------------------------------------------------- #
@@ -50,8 +70,53 @@ def _b64(data: bytes) -> str:
 
 
 def _attr(xml: str, name: str) -> str | None:
-    m = re.search(name + r'\s*=\s*"([^"]*)"', xml or "")
+    m = re.search(r"\b" + name + r'\s*=\s*"([^"]*)"', xml or "")
     return m.group(1) if m else None
+
+
+def parse_error(xml: str) -> tuple[int, str] | None:
+    """Return (code, info) when the frame is an NHK <Error> reply, else None."""
+    m = re.search(r"<Error>\s*<Code>\s*(\d+)\s*</Code>", xml or "")
+    if not m:
+        return None
+    return int(m.group(1)), (_tag(xml, "Info") or "").strip()
+
+
+def parse_connect_response(xml: str) -> tuple[str, int] | None:
+    """Extract (sc, session_id) from a CONNECT reply, or None if it is not one.
+
+    The reply looks like::
+
+        <Response id="1" ... type="CONNECT">
+          <Authentication id="2" username="..." sc="7D157D8D">
+
+    `Response id` merely echoes the id of our request; the session id is the id
+    on the `Authentication` element. Taking the first `id=` in the frame (the
+    echo) makes every signed request fail with "Sign or session error".
+    Firmware that omits the id on `Authentication` falls back to the Response id.
+    """
+    m = re.search(r"<Authentication\b([^>]*)>", xml or "")
+    if not m:
+        return None
+    sc = _attr(m.group(1), "sc")
+    if sc is None:
+        return None
+    sid = _attr(m.group(1), "id")
+    if sid is None:
+        sid = _attr(re.sub(r"<Authentication\b.*", "", xml, flags=re.DOTALL), "id")
+    if sid is None or not sid.isdigit():
+        return None
+    return sc, int(sid)
+
+
+def raise_for_session_error(frame: str, where: str = "device") -> None:
+    """Raise NiceSessionError if the frame says our session/signature is bad."""
+    err = parse_error(frame)
+    if err is not None and err[0] in SESSION_ERROR_CODES:
+        raise NiceSessionError(
+            f"{where} rejected the session: error {err[0]} ({err[1] or 'no info'})",
+            err[0],
+        )
 
 
 def _tag(xml: str, name: str) -> str | None:
@@ -84,6 +149,19 @@ def _ssl_context() -> ssl.SSLContext:
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
+    # The module's TLS stack is old. With OpenSSL 3.x (current Home Assistant)
+    # the default settings fail against it, measured on the real module:
+    #  * a TLS 1.3 ClientHello is silently ignored -> connect timeout,
+    #  * it lacks RFC 5746 secure renegotiation -> needs OP_LEGACY_SERVER_CONNECT,
+    #  * 1024-bit DH + SHA1 signature -> "dh key too small" unless SECLEVEL=0.
+    # This context only talks to the user's own module / the Nice proxy and does
+    # not verify certificates anyway (the app does the same).
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.options |= getattr(ssl, "OP_LEGACY_SERVER_CONNECT", 0x4)
+    try:
+        ctx.set_ciphers("DEFAULT:@SECLEVEL=0")
+    except ssl.SSLError:  # pragma: no cover - OpenSSL without SECLEVEL support
+        pass
     return ctx
 
 
@@ -338,9 +416,12 @@ class NhkSession:
 
 
 class NhkClient:
-    """One TLS socket to the device proxy, shared by all accessory sessions."""
+    """One TLS socket to the device (local) or the cloud proxy, shared by all
+    accessory sessions on that socket."""
 
-    def __init__(self) -> None:
+    def __init__(self, host: str = PROXY_HOST, port: int = PROXY_PORT) -> None:
+        self.host = host
+        self.port = port
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._buf = bytearray()
@@ -357,7 +438,7 @@ class NhkClient:
     async def open(self) -> None:
         """Open the shared TLS socket (no sessions yet)."""
         self._reader, self._writer = await asyncio.wait_for(
-            asyncio.open_connection(PROXY_HOST, PROXY_PORT, ssl=_ssl_context()),
+            asyncio.open_connection(self.host, self.port, ssl=_ssl_context()),
             timeout=15,
         )
         self._buf.clear()
@@ -370,9 +451,13 @@ class NhkClient:
         if w is not None:
             try:
                 w.close()
-                await w.wait_closed()
-            except (OSError, asyncio.CancelledError):
+                # A TLS close waits for the peer's close_notify; the module may
+                # never answer, so bound the wait and then drop the transport.
+                await asyncio.wait_for(w.wait_closed(), timeout=3)
+            except (OSError, asyncio.TimeoutError, asyncio.CancelledError):
                 pass
+            finally:
+                w.transport.abort()
 
     async def read_frame(self, timeout: float = 10.0) -> str | None:
         """Read one STX..ETX frame from the shared stream, or None on timeout."""
@@ -404,7 +489,12 @@ class NhkClient:
             await self._writer.drain()
 
     async def add_session(
-        self, mac: str, user: str, password: str, controller: str
+        self,
+        mac: str,
+        user: str,
+        password: str,
+        controller: str,
+        timeout: float = 15.0,
     ) -> NhkSession:
         """CONNECT a new accessory session over the shared socket."""
         sess = NhkSession(mac, user, password, controller)
@@ -414,15 +504,24 @@ class NhkClient:
         # interleaved pushed events from other sessions are skipped (state is
         # re-primed via STATUS afterwards).
         for _ in range(8):
-            resp = await self.read_frame(15)
+            resp = await self.read_frame(timeout)
             if resp is None:
                 raise NiceApiError(f"NHK CONNECT timeout for {mac}")
-            sc = _attr(resp, "sc")
-            if sc is not None:
-                sess.derive(sc, cc, int(_attr(resp, "id")))
+            parsed = parse_connect_response(resp)
+            if parsed is not None:
+                sc, session_id = parsed
+                sess.derive(sc, cc, session_id)
                 self.sessions[mac] = sess
-                _LOGGER.debug("NHK session up for %s (id %s)", mac, sess.session_id)
+                _LOGGER.debug(
+                    "NHK session up for %s via %s (session id %s)",
+                    mac, self.host, sess.session_id,
+                )
                 return sess
+            err = parse_error(resp)
+            if err is not None and 'type="CONNECT"' in resp:
+                raise NiceSessionError(
+                    f"CONNECT rejected for {mac}: error {err[0]} ({err[1]})", err[0]
+                )
         raise NiceApiError(f"no NHK CONNECT reply for {mac}")
 
     def route(self, frame: str) -> str | None:
@@ -443,3 +542,51 @@ class NhkClient:
         if sess is None:
             raise NiceApiError(f"no session for {mac}")
         await self._write(sess.build_change(action))
+
+
+async def async_probe_local(
+    host: str, mac: str, creds: dict, port: int = 443, timeout: float = 10.0
+) -> str:
+    """Read-only check of a local module: CONNECT + one STATUS, return DoorStatus.
+
+    Never sends a CHANGE. Raises NiceApiError / NiceSessionError / OSError on
+    failure so config-flow code can show a precise error.
+    """
+    client = NhkClient(host, port)
+    try:
+        await client.open()
+        await client.add_session(
+            mac, creds["user"], creds["password"], creds["controller"], timeout=timeout
+        )
+        await client.send_status(mac)
+        deadline = time.monotonic() + timeout
+        while (left := deadline - time.monotonic()) > 0:
+            frame = await client.read_frame(timeout=left)
+            if not frame:
+                continue
+            raise_for_session_error(frame, f"module {host}")
+            statuses = parse_door_statuses(frame)
+            if statuses:
+                return next(iter(statuses.values()))
+        raise NiceApiError(f"no STATUS reply from module {host}")
+    finally:
+        await client.close()
+
+
+async def async_check_reachable(host: str, port: int = 443, timeout: float = 5.0) -> None:
+    """Plain TCP reachability check of the module. Opens NO NHK session.
+
+    Used by the config/options flow: a CONNECT there would be a second session with
+    the same identity and kick Home Assistant's own live session out of the module.
+    """
+    try:
+        _reader, writer = await asyncio.wait_for(
+            asyncio.open_connection(host, port), timeout
+        )
+    except (OSError, asyncio.TimeoutError) as err:
+        raise NiceApiError(f"cannot reach {host}:{port}: {err or type(err).__name__}") from err
+    writer.close()
+    try:
+        await asyncio.wait_for(writer.wait_closed(), 2)
+    except (OSError, asyncio.TimeoutError):
+        pass

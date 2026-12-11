@@ -11,7 +11,7 @@ You need set up a MyNice and go through the process of pairing them to the app, 
 The integration refreshes expired cloud tokens automatically and falls back to
 the saved account credentials if the refresh token is rejected. Device socket
 reconnects fetch fresh accessory credentials from the cloud. If a connected
-accessory stops returning status updates for 75 seconds, the integration closes
+accessory stops returning status updates for 45 seconds, the integration closes
 the socket and reconnects. Opening the MyNice app should not be necessary for
 these recovery paths.
 
@@ -30,3 +30,49 @@ The recovery regression tests run without Home Assistant installed:
 python3 -m pip install aiohttp
 python3 -m unittest discover -s tests -v
 ```
+
+## Local control (optional)
+
+Besides the cloud proxy, the Wi-Fi module itself listens on **TCP 443** (TLS 1.2,
+self-signed certificate) and speaks the same NHK protocol. If you enter the module's
+IP address, the integration connects to it directly and uses the cloud proxy only as a
+fallback. State and movement arrive as push events, normally within a second.
+
+- Set the IP in *Settings -> Devices & services -> MyNice -> Configure*, or when adding
+  the integration. Leave it empty to use the cloud only. Saving an IP only checks that
+  the port is reachable; it does not open a session. If the module was never given an
+  IP, Home Assistant may learn it from DHCP (MAC prefix `00:0B:6C`).
+- The first setup still needs the Nice cloud once, to fetch the module credentials.
+  They are stored in the config entry and used without the cloud afterwards.
+- A reconnect falls back from local to cloud at once. While on the cloud path, the local
+  module is probed again every 5 minutes.
+- Local control is used only when the account has a single controllable module.
+
+### Which path is in use?
+
+Each gate has a diagnostic sensor **Connection** on its device page: `local`, `cloud`
+or `disconnected` (history shows when it changed). With debug logging for
+`custom_components.mynice`, every command is logged with the path it was sent on.
+
+### Session conflicts with the MyNice app
+
+The module accepts **one NHK session per identity**, and the MyNice app and Home
+Assistant share that identity. Whoever connects last kicks the other with error 3 or 4.
+The module also accepts only one local TLS client at a time, and drops a session that
+is idle for about 30 seconds (the integration sends a keepalive every 15 seconds).
+
+When Home Assistant notices it was kicked after a session had worked, it logs a
+warning, marks the gate unavailable and waits before reconnecting, so the app can
+finish what it is doing: 60 s, then 120 s, 240 s, up to 300 s. A session that lasts
+at least 600 s resets the counter. All three times are options. This is a device
+limit, it cannot be avoided while the app is open.
+
+### Behaviour changes
+
+- Accessory credentials are cached in the config entry, so the integration starts
+  without the cloud. They are re-fetched only after a session was rejected before it
+  ever worked, instead of on every reconnect.
+- Repeated protocol errors back off 5 s, 10 s, then pause for 5 minutes, to stay away
+  from the module and the account.
+- The cover wraps device errors in `HomeAssistantError`, so a failed command shows up
+  in the UI.

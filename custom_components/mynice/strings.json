@@ -3,10 +3,11 @@
     "step": {
       "user": {
         "title": "MyNice",
-        "description": "Sign in with your MyNice account. Your doors will be discovered automatically.",
+        "description": "Sign in with your MyNice account (needed once to fetch the gate's access data). Optionally enter the IP address of the Nice Wi-Fi module to control the gate locally; the cloud is then only a fallback.",
         "data": {
           "username": "Email",
-          "password": "Password"
+          "password": "Password",
+          "host": "Module IP address (optional)"
         }
       },
       "reauth_confirm": {
@@ -20,12 +21,44 @@
     "error": {
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Could not reach the Nice cloud. Try again.",
+      "cannot_connect_local": "Could not reach port 443 at this IP address.",
+      "local_rejected": "The module at this IP address rejected the session.",
       "no_doors": "No garage doors were found on this account.",
       "unknown": "Unexpected error."
     },
     "abort": {
       "already_configured": "This account is already configured.",
       "reauth_successful": "Re-authentication was successful."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "MyNice settings",
+        "description": "The Nice module allows only one session at a time, shared by Home Assistant and the MyNice app. When the app connects, Home Assistant is disconnected and stays away for the time below so the app can work (the gate shows as unavailable meanwhile). Every repeated takeover doubles the wait up to the maximum.",
+        "data": {
+          "host": "Module IP address (empty = cloud only)",
+          "yield_initial": "Wait after the app took over the session (s)",
+          "yield_max": "Longest wait (s)",
+          "yield_reset": "Connected for this long (s) = start from the first wait again"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect_local": "Could not reach port 443 at this IP address.",
+      "yield_range": "The longest wait must not be shorter than the first wait."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "connection": {
+        "name": "Connection",
+        "state": {
+          "local": "Local",
+          "cloud": "Cloud",
+          "disconnected": "Disconnected"
+        }
+      }
     }
   }
 }
